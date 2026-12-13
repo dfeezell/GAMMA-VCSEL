@@ -373,6 +373,16 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
     await checkArea(p, "aperture (LP11 map)", "#tab-aperture", "ap_lp11");
     // 3D view and line cut of the selected mode; clicking the map moves the cut
     ok(await p.evaluate(() => { const g = document.getElementById("plot-ap-3d"); return !!(g.data && g.data[0].type === "surface" && g.data[0].z.length > 10); }), "aperture", "3D mode plot missing");
+    // 3D: the wheel scrolls the page (no scroll zoom); the toolbar zooms and resets the camera
+    ok(await p.evaluate(() => document.getElementById("plot-ap-3d")._context.scrollZoom === false), "aperture", "3D plot still zooms with the mouse wheel");
+    const eye0 = await p.evaluate(() => document.getElementById("plot-ap-3d")._fullLayout.scene.camera.eye.x);
+    await p.evaluate(() => document.querySelector('#plot-ap-3d').previousElementSibling.querySelector('[data-pb="in"]').click()); await idle(p, 300);
+    const eye1 = await p.evaluate(() => document.getElementById("plot-ap-3d")._fullLayout.scene.camera.eye.x);
+    await p.evaluate(() => document.querySelector('#plot-ap-3d').previousElementSibling.querySelector('[data-pb="reset"]').click()); await idle(p, 300);
+    const eye2 = await p.evaluate(() => document.getElementById("plot-ap-3d")._fullLayout.scene.camera.eye.x);
+    ok(Math.abs(eye1 - 0.8 * eye0) < 1e-6 && Math.abs(eye2 - eye0) < 1e-6, "aperture", `3D zoom/reset buttons: eye ${eye0} → ${eye1} → ${eye2}`);
+    ok(await p.evaluate(() => { const g = document.getElementById("plot-ap-radial"); return g._fullLayout.showlegend && g.data.every((t) => /<sub>/.test(t.name)); }), "aperture", "radial plot has no mode legend with subscripts");
+    ok(await p.evaluate(() => document.getElementById("plot-ap-vsd")._fullLayout.showlegend), "aperture", "mode-versus-diameter plot has no legend");
     let cut = await p.evaluate(() => { const g = document.getElementById("plot-ap-cut"); return g.data && g.data[0].y; });
     ok(cut && cut.length > 100 && Math.max(...cut) > 0.3, "aperture", "line cut missing or empty");
     await p.locator("#plot-ap-map").scrollIntoViewIfNeeded();

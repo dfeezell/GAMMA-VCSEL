@@ -159,7 +159,7 @@ function apRender() {
   const out = apEl("ap-out"); if (!out || !S.design) return;
   const a = S.design.aperture || {};
   const plots = ["plot-ap-map", "plot-ap-3d", "plot-ap-cut", "plot-ap-radial", "plot-ap-vsd"];
-  const hidePlots = () => { plots.forEach((id) => { const el = apEl(id); el.parentElement.style.display = "none"; Plotly.purge(el); }); apEl("ap-legend").innerHTML = ""; };
+  const hidePlots = () => { plots.forEach((id) => { const el = apEl(id); el.parentElement.style.display = "none"; Plotly.purge(el); }); };
   if (!a.enabled) { out.innerHTML = `<p class="note">Off. Tick <b>Use the aperture model</b>, enter the diameter and add the aperture layer(s). The design is then solved inside the aperture (core) and outside it (cladding); the difference of the two resonances is the lateral index step (Hadley 1995), and the lateral modes are those of a step-index cylinder. Nothing on this tab changes any other result.</p>`; hidePlots(); return; }
   if (AP.err) { out.innerHTML = `<p class="note" style="color:#c92a2a">${richText(AP.err)}</p>`; hidePlots(); return; }
   const r = AP.res;
@@ -249,8 +249,15 @@ function ap3D(r) {
     { type: "surface", x: xs, y: xs, z, colorscale: "Viridis", cmin: 0, cmax: 1, showscale: false, hovertemplate: "x = %{x:.2f} µm<br>y = %{y:.2f} µm<br>|E|² = %{z:.3f}<extra></extra>",
       contours: { z: { show: false } }, lighting: { ambient: 0.75, diffuse: 0.5, specular: 0.1 } },
     { type: "scatter3d", mode: "lines", x: ring.map((t) => a * Math.cos(t)), y: ring.map((t) => a * Math.sin(t)), z: ring.map(() => 0), line: { color: "#c92a2a", width: 4, dash: "dash" }, hoverinfo: "skip", showlegend: false }],
-    { font: PLOT_FONT, margin: { l: 0, r: 0, t: 30, b: 0 }, title: { text: `LP<sub>${m.l}${m.m}</sub> |E|², 3D view (drag to rotate)`, font: { size: 13 }, x: 0.01, xanchor: "left" },
-      scene: { xaxis: ax("x (µm)"), yaxis: ax("y (µm)"), zaxis: Object.assign(ax("|E|²"), { range: [0, 1.05] }), aspectmode: "manual", aspectratio: { x: 1, y: 1, z: 0.6 }, camera: { eye: { x: 1.5, y: -1.5, z: 1.0 } } } }, PLOT_CONFIG);
+    { font: PLOT_FONT, margin: { l: 0, r: 0, t: 30, b: 0 }, title: { text: `LP<sub>${m.l}${m.m}</sub> |E|², 3D view`, font: { size: 13 }, x: 0.01, xanchor: "left" },
+      scene: { xaxis: ax("x (µm)"), yaxis: ax("y (µm)"), zaxis: Object.assign(ax("|E|²"), { range: [0, 1.05] }), aspectmode: "manual", aspectratio: { x: 1, y: 1, z: 0.6 }, camera: { eye: { x: 1.5, y: -1.5, z: 1.0 } } } }, Object.assign({}, PLOT_CONFIG, { scrollZoom: false }));
+  el._cam0 = { eye: { x: 1.5, y: -1.5, z: 1.0 }, center: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 } };
+  const bar = el.previousElementSibling;
+  if (bar && bar.classList.contains("plot-bar") && !bar.classList.contains("p3d")) {
+    bar.classList.add("p3d");
+    bar.querySelectorAll(".pb").forEach((x) => x.classList.toggle("on", x.dataset.pb === "rotate"));
+    bar.querySelector('[data-pb="zoom"]').title = "Drag up/down to zoom the 3D view";
+  }
 }
 
 function apCut(r) {
@@ -273,17 +280,25 @@ function apCut(r) {
 const apSubDigits = (t) => String(t).replace(/\d/g, (c) => "₀₁₂₃₄₅₆₇₈₉"[c]);
 const apAx = (title, extra = {}) => Object.assign({ title: { text: title, standoff: 10 }, automargin: true, showline: true, mirror: true, linecolor: "#444", ticks: "outside", gridcolor: "#eef1f5", zeroline: false }, extra);
 
+// mode legend: inside the plot (at the given corner) for up to 8 modes, outside on the right for more
+function apLegend(n, corner) {
+  const base = { font: { size: 11 }, bgcolor: "rgba(255,255,255,0.85)", bordercolor: "#ced4da", borderwidth: 1, tracegroupgap: 0, itemwidth: 30 };
+  if (n > 8) return Object.assign(base, { x: 1.02, xanchor: "left", y: 1, yanchor: "top" });
+  return Object.assign(base, corner === "br" ? { x: 0.98, xanchor: "right", y: 0.1, yanchor: "bottom" } : { x: 0.98, xanchor: "right", y: 0.97, yanchor: "top" });
+}
+// one color per mode name, the same in every plot
+function apColorOf(r, name) { const i = (r.modes || []).findIndex((m) => `LP${m.l}${m.m}` === name); return i >= 0 ? AP_COLORS[i % AP_COLORS.length] : null; }
+
 function apRadial(r) {
   const el = apEl("plot-ap-radial"), a = r.diameter_um / 2;
-  const tr = r.modes.map((m, i) => ({ x: m.r_um, y: m.I, mode: "lines", name: `LP<sub>${m.l}${m.m}</sub>`, showlegend: false,
+  const tr = r.modes.map((m, i) => ({ x: m.r_um, y: m.I, mode: "lines", name: `LP<sub>${m.l}${m.m}</sub>`, showlegend: true,
     line: { color: AP_COLORS[i % AP_COLORS.length], width: i === 0 ? 3 : 1.8 }, hovertemplate: `LP<sub>${m.l}${m.m}</sub><br>r = %{x:.3f} µm<br>|E|² = %{y:.3f}<extra></extra>` }));
   const rmax = r.modes[0].r_um[r.modes[0].r_um.length - 1];
-  Plotly.react(el, tr, { font: PLOT_FONT, margin: { l: 64, r: 20, t: 30, b: 50 }, title: { text: "Lateral intensity of each mode (peak = 1)", font: { size: 13 }, x: 0.01, xanchor: "left" },
+  Plotly.react(el, tr, { font: PLOT_FONT, margin: { l: 64, r: 20, t: 30, b: 50 }, showlegend: true, legend: apLegend(tr.length, "tr"), title: { text: "Lateral intensity of each mode (peak = 1)", font: { size: 13 }, x: 0.01, xanchor: "left" },
     xaxis: apAx("Radius r (µm)", { range: [0, rmax] }), yaxis: apAx("|E|² (along φ = 0)", { range: [0, 1.05] }),
     shapes: [{ type: "rect", xref: "x", yref: "paper", x0: 0, x1: a, y0: 0, y1: 1, fillcolor: "rgba(55,178,77,0.08)", line: { width: 0 }, layer: "below" },
       { type: "line", xref: "x", yref: "paper", x0: a, x1: a, y0: 0, y1: 1, line: { color: "#2b8a3e", width: 1.5, dash: "dash" } }],
     annotations: [{ xref: "x", yref: "paper", x: a, y: 1, text: "aperture edge", showarrow: false, xanchor: "left", yanchor: "top", font: { size: 11, color: "#2b8a3e" }, xshift: 3 }] }, PLOT_CONFIG);
-  apEl("ap-legend").innerHTML = r.modes.map((m, i) => `<span><i style="background:${AP_COLORS[i % AP_COLORS.length]}"></i>LP<sub>${m.l}${m.m}</sub></span>`).join("");
 }
 
 function apMap(r) {
@@ -312,10 +327,10 @@ function apMap(r) {
 function apVsD(r) {
   const el = apEl("plot-ap-vsd"), v = r.vs_diameter;
   if (!v) { Plotly.purge(el); return; }
-  const tr = Object.entries(v.lambda).map(([name, ys], i) => ({ x: v.D_um, y: ys, mode: "lines", name: name.replace(/^LP(\d)(\d+)$/, "LP<sub>$1$2</sub>"), connectgaps: false, showlegend: false,
-    line: { color: AP_COLORS[i % AP_COLORS.length], width: i === 0 ? 3 : 1.8 }, hovertemplate: `${name.replace(/^LP(\d)(\d+)$/, "LP<sub>$1$2</sub>")}<br>D = %{x:.2f} µm<br>λ = %{y:.4f} nm<extra></extra>` }));
+  const tr = Object.entries(v.lambda).map(([name, ys], i) => ({ x: v.D_um, y: ys, mode: "lines", name: name.replace(/^LP(\d)(\d+)$/, "LP<sub>$1$2</sub>"), connectgaps: false, showlegend: ys.some((y) => y != null),
+    line: { color: apColorOf(r, name) || AP_COLORS[i % AP_COLORS.length], width: i === 0 ? 3 : 1.8 }, hovertemplate: `${name.replace(/^LP(\d)(\d+)$/, "LP<sub>$1$2</sub>")}<br>D = %{x:.2f} µm<br>λ = %{y:.4f} nm<extra></extra>` }));
   const D = r.diameter_um;
-  Plotly.react(el, tr, { font: PLOT_FONT, margin: { l: 72, r: 20, t: 30, b: 50 }, title: { text: "Mode wavelengths vs aperture diameter", font: { size: 13 }, x: 0.01, xanchor: "left" },
+  Plotly.react(el, tr, { font: PLOT_FONT, margin: { l: 72, r: 20, t: 30, b: 50 }, showlegend: true, legend: apLegend(tr.filter((t) => t.showlegend).length, "br"), title: { text: "Mode wavelengths vs aperture diameter", font: { size: 13 }, x: 0.01, xanchor: "left" },
     xaxis: apAx("Aperture diameter D (µm)"), yaxis: apAx("Wavelength (nm)", { tickformat: ".2f" }),
     shapes: [{ type: "line", xref: "x", yref: "paper", x0: D, x1: D, y0: 0, y1: 1, line: { color: "#868e96", width: 1, dash: "dot" } },
       { type: "line", xref: "paper", yref: "y", x0: 0, x1: 1, y0: r.lambda_core, y1: r.lambda_core, line: { color: "#2b8a3e", width: 1, dash: "dash" } },

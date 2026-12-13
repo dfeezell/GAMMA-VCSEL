@@ -10,7 +10,7 @@
 <meta name="description" content="Browser-based 1D transfer-matrix VCSEL design tool: layer stacks, threshold gain, standing-wave field, mirror reflectance.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="web/app.css?v=3.100">
+<link rel="stylesheet" href="web/app.css?v=3.101">
 <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
 </head>
@@ -349,7 +349,7 @@
         <div class="ar-p"><div id="plot-ap-map" class="plot short"></div><div class="ap-map-row"><label>Mode <select id="ap-mode"></select></label><span class="hint">|E|² = |ψ(r)|² cos²(lφ); each LP<sub>lm</sub> with l ≥ 1 also has the sin(lφ) partner. Click the map to place the line cut.</span></div></div>
         <div class="ar-p"><div id="plot-ap-3d" class="plot short"></div></div>
         <div class="ar-p"><div id="plot-ap-cut" class="plot short"></div><div class="ap-map-row"><label title="Direction of the line through the 2D map (red line); click the map to move it">Line cut <select id="ap-cut-dir"><option value="h">horizontal (along x)</option><option value="v">vertical (along y)</option><option value="a">through the center at an angle</option></select></label><label><span id="ap-cut-lab">at y =</span> <input type="number" id="ap-cut-pos" step="any" value="0" style="width:64px"> <span id="ap-cut-unit">µm</span></label></div></div>
-        <div class="ar-p"><div id="plot-ap-radial" class="plot short"></div><div id="ap-legend" class="ap-legend"></div></div>
+        <div class="ar-p"><div id="plot-ap-radial" class="plot short"></div></div>
         <div class="ar-p"><div id="plot-ap-vsd" class="plot short"></div></div>
       </div>
     </div>
@@ -406,14 +406,14 @@
 </dialog>
 <div id="toast" class="toast"></div>
 
-<script src="web/about.js?v=3.100"></script>
-<script src="web/stackviz.js?v=3.100"></script>
-<script src="web/app.js?v=3.100"></script>
-<script src="web/editor.js?v=3.100"></script>
-<script src="web/sweep.js?v=3.100"></script>
-<script src="web/active.js?v=3.100"></script>
-<script src="web/retarget.js?v=3.100"></script>
-<script src="web/measured.js?v=3.100"></script>
-<script src="web/aperture.js?v=3.100"></script>
+<script src="web/about.js?v=3.101"></script>
+<script src="web/stackviz.js?v=3.101"></script>
+<script src="web/app.js?v=3.101"></script>
+<script src="web/editor.js?v=3.101"></script>
+<script src="web/sweep.js?v=3.101"></script>
+<script src="web/active.js?v=3.101"></script>
+<script src="web/retarget.js?v=3.101"></script>
+<script src="web/measured.js?v=3.101"></script>
+<script src="web/aperture.js?v=3.101"></script>
 </body>
 </html>
