@@ -355,7 +355,7 @@ function exportStackFigure(design, info, fmtx, name, labels) {
 }
 
 /* ------------------------------------------------------------------ labeled plot toolbar */
-const PLOT_TOOLS = [["zoom", "⬚ Zoom", "Drag a box to zoom (double-click the plot to reset)"], ["pan", "✥ Pan", "Drag to pan"],
+const PLOT_TOOLS = [["rotate", "⟳ Rotate", "Drag to rotate the 3D view"], ["zoom", "⬚ Zoom", "Drag a box to zoom (double-click the plot to reset)"], ["pan", "✥ Pan", "Drag to pan"],
   ["in", "＋", "Zoom in"], ["out", "－", "Zoom out"], ["reset", "⟲ Reset", "Reset axes"], ["png", "PNG", "Download as high-resolution PNG"], ["svg", "SVG", "Download as SVG (vector)"]];
 function addPlotBar(el) {
   if (!el || el.previousElementSibling?.classList.contains("plot-bar")) return;
@@ -389,6 +389,20 @@ function addPlotBar(el) {
   bar.addEventListener("click", (e) => {
     const b = e.target.closest("[data-pb]"); if (!b || !el.data) return;
     const k = b.dataset.pb;
+    // 3D plots (a scene): drag modes, zoom by moving the camera, reset to the camera of the last full plot.
+    // The mouse wheel never zooms them (scrollZoom off), so the wheel always scrolls the page.
+    const sc = el._fullLayout && el._fullLayout.scene;
+    if (sc && ["rotate", "zoom", "pan", "in", "out", "reset"].includes(k)) {
+      if (k === "rotate" || k === "zoom" || k === "pan") {
+        Plotly.relayout(el, { "scene.dragmode": k === "rotate" ? "turntable" : k });
+        $$(".pb", bar).forEach((x) => x.classList.toggle("on", x === b));
+      } else {
+        const cam = JSON.parse(JSON.stringify(sc.camera || {})), e = cam.eye || { x: 1.25, y: 1.25, z: 1.25 };
+        if (k === "reset") Plotly.relayout(el, { "scene.camera": JSON.parse(JSON.stringify(el._cam0 || cam)) });
+        else { const f = k === "in" ? 0.8 : 1.25; cam.eye = { x: e.x * f, y: e.y * f, z: e.z * f }; Plotly.relayout(el, { "scene.camera": cam }); }
+      }
+      return;
+    }
     if (k === "zoom" || k === "pan") { Plotly.relayout(el, { dragmode: k }); $$(".pb", bar).forEach((x) => x.classList.toggle("on", x === b)); }
     else if (k === "in") zoomBy(0.5);
     else if (k === "out") zoomBy(2);

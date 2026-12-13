@@ -414,3 +414,5 @@ body.is-busy, body.is-busy * { cursor: progress !important; }
 .ap-layers td > select[data-k=core], .ap-layers td > select[data-k=clad] { width: auto; margin-bottom: 3px; }
 .ap-layers td select[data-k$="material"] { max-width: 100%; }
 .ap-layers td { overflow-wrap: anywhere; }
+
+.plot-bar:not(.p3d) [data-pb=rotate] { display: none; }
