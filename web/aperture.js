@@ -24,6 +24,10 @@ const AP_COLORS = ["#d9480f", "#1c7ed6", "#37b24d", "#7048e8", "#f59f00", "#0ca6
 function initApertureTab() {
   ["ap-on", "ap-d", "ap-disp", "ap-wa"].forEach((id) => apEl(id).addEventListener("change", () => { apToDesign(); changed(); }));
   apEl("ap-add").addEventListener("change", apAddLayer);
+  apEl("ap-xs-field").addEventListener("change", apXSec);
+  apEl("ap-xs-png").addEventListener("click", () => apXsExport("png"));
+  apEl("ap-xs-svg").addEventListener("click", () => apXsExport("svg"));
+  new ResizeObserver(() => { const h = apEl("ap-xsec"), w = h.clientWidth; if (AP.xsSVG && Math.abs(w - (h._w || 0)) > 8) { h._w = w; apXSec(); } }).observe(apEl("ap-xsec"));
   apEl("ap-mode").addEventListener("change", () => apModePlots(AP.res));
   apEl("ap-cut-dir").addEventListener("change", () => {
     AP.cut.dir = apEl("ap-cut-dir").value;
@@ -177,6 +181,7 @@ function apCurves(gen) {
 
 function apRender() {
   const out = apEl("ap-out"); if (!out || !S.design) return;
+  apXSec();
   const a = S.design.aperture || {};
   const plots = ["plot-ap-map", "plot-ap-3d", "plot-ap-cut", "plot-ap-radial", "plot-ap-vsd"];
   const hidePlots = () => { plots.forEach((id) => { const el = apEl(id); el.parentElement.style.display = "none"; Plotly.purge(el); }); };
@@ -396,4 +401,156 @@ function apCSV() {
     v.D_um.forEach((D, i) => { s += `${D},${names.map((n) => v.lambda[n][i] ?? "").join(",")}\n`; });
   }
   download(`${slug()}_aperture.csv`, s);
+}
+
+/* ------------------------------------------------------------------ schematic cross-section (drawing only)
+   r-z cut through the aperture. Lateral scale is true (the aperture, and some of the region outside it); the
+   vertical scale is stretched: the aperture layers and a few layers on each side are drawn one by one (height
+   grows with the square root of the thickness), and everything farther away is collapsed into one block per
+   group. The stack is built from the substrate up, separately inside and outside the aperture, so a layer that
+   is thinner or absent outside makes every layer above it step down there (regrowth follows the step). */
+const AP_XS_NEAR = 5;                                    // layers drawn one by one on each side of an aperture layer
+function apXsH(t) { return t <= 0 ? 0 : Math.max(12, Math.min(46, 10 + 22 * Math.sqrt(t / 50))); }
+function apXsMatColor(spec, row) {
+  if (!spec) return layerColor(row);
+  if (spec.index_mode === "fixed") return "#ced4da";
+  return layerColor({ material: spec.material, x: spec.x || 0, y: spec.y || 0, layer_type: "undoped" });
+}
+function apXsMatName(spec) {
+  if (!spec) return "";
+  if (spec.index_mode === "fixed") return `n = ${spec.n_real}${spec.n_imag ? ` + ${spec.n_imag}i` : ""}`;
+  if (spec.material === "Air") return "air";
+  if (spec.material === "AlOx") return "AlOₓ";
+  return (typeof matFormula === "function" && matFormula(spec.material, spec.x, spec.y)) || spec.material;
+}
+// the drawing items, top to bottom: {kind: "row"|"block", rows, label, t, h, hIn, hOut}
+function apXsItems(xs) {
+  const rows = xs.rows, n = rows.length, apIdx = rows.map((r, i) => (r.ap ? i : -1)).filter((i) => i >= 0);
+  const near = rows.map((r, i) => apIdx.some((j) => Math.abs(i - j) <= AP_XS_NEAR));
+  const items = [];
+  for (let i = 0; i < n;) {
+    if (near[i]) {
+      const r = rows[i], ap = r.ap;
+      const hIn = ap ? apXsH(ap.t_core) : apXsH(r.t), hOut = ap ? (ap.t_clad === r.t ? apXsH(r.t) : apXsH(r.t) * ap.t_clad / r.t) : apXsH(r.t);
+      items.push({ kind: "row", rows: [r], t: r.t, hIn, hOut }); i++; continue;
+    }
+    // far away: one block per run of rows with the same top-level group (top-level layers form their own runs)
+    const g = rows[i].top_group; let j = i;
+    while (j < n && !near[j] && rows[j].top_group === g) j++;
+    const run = rows.slice(i, j), t = run.reduce((s, r) => s + r.t, 0);
+    let label;
+    if (g) label = `${g}${near[i - 1] || near[j] ? " (part)" : ""}`;
+    else label = run.length === 1 ? run[0].name : `${run.length} layers`;
+    items.push({ kind: "block", rows: run, label, t, hIn: 30, hOut: 30, names: run.length > 1 && !g ? [...new Set(run.map((r) => r.name))].join(", ") : "" });
+    i = j;
+  }
+  return items;
+}
+function apXsSVG(xs, D, opts = {}) {
+  const W = Math.max(940, opts.width || 940), labW = 290, swW = opts.field ? 80 : 0, padR = 250;
+  const x0 = labW, x1 = W - padR - swW, a = D / 2, R = a + Math.max(0.6 * a, 2), xn = x1 + swW;   // xn: notes column
+  const X = (r) => x0 + (x1 - x0) * (r + R) / (2 * R);
+  const items = apXsItems(xs);
+  const topH = 22, subH = 26, headH = 26, dimH = 34;
+  // heights inside / outside from the substrate up
+  const totIn = items.reduce((s, it) => s + it.hIn, 0), totOut = items.reduce((s, it) => s + it.hOut, 0);
+  const tot = Math.max(totIn, totOut), yBot = headH + topH + tot, H = yBot + subH + dimH;
+  let yi = yBot, yo = yBot;
+  for (let k = items.length - 1; k >= 0; k--) { const it = items[k]; it.yIn = yi - it.hIn; it.yOut = yo - it.hOut; yi = it.yIn; yo = it.yOut; }
+  const out = [], tip = (s) => `<title>${esc(s)}</title>`;
+  // extra: further attributes; one that sets the stroke replaces the default thin gray outline
+  const rect = (xa, xb, y, h, fill, t, extra = "") => (h > 0 && xb > xa ? `<rect x="${xa.toFixed(1)}" y="${y.toFixed(1)}" width="${(xb - xa).toFixed(1)}" height="${h.toFixed(1)}" fill="${fill}" ${/stroke=/.test(extra) ? "" : 'stroke="#495057" stroke-width="0.6"'} ${extra}>${tip(t)}</rect>` : "");
+  // exit medium above, substrate below
+    out.push(`<rect x="${x0}" y="${headH}" width="${x1 - x0}" height="${yBot - headH}" fill="#f8f9fa"/>`);
+  out.push(`<text x="${x0 - 8}" y="${headH + 14}" text-anchor="end" font-size="11" fill="#868e96">${subSVG(xs.top.name)}, exit medium</text>`);
+  out.push(rect(x0, x1, yBot, subH, layerColor(xs.substrate), `${xs.substrate.name} (substrate)`));
+  out.push(`<text x="${x0 + 6}" y="${yBot + 17}" font-size="11" fill="#212529">${subSVG(xs.substrate.name)}</text>`);
+  for (const it of items) {
+    const r = it.rows[0], ap = it.kind === "row" && r.ap;
+    const fillIn = it.kind === "block" ? (it.rows.length > 1 ? "url(#xsblk)" : layerColor(r)) : layerColor(r);
+    const lab = it.kind === "block" ? `${it.label} · ${(it.t / 1000).toFixed(3)} µm${it.names ? ` (${it.names})` : ""}` : `${r.name} · ${fmt(r.t, 4)} nm`;
+    // inside the aperture (|r| < D/2)
+    out.push(rect(X(-a), X(a), it.yIn, it.hIn, fillIn, `inside: ${lab}`, ap ? 'stroke="#c92a2a" stroke-width="1.6"' : ""));
+    // outside (both sides)
+    let fillOut = fillIn, tOut = lab, extra = "";
+    if (ap) {
+      extra = 'stroke="#c92a2a" stroke-width="1.6"';
+      if (ap.clad === "replace") {
+        fillOut = ap.clad_material && ap.clad_material.material === "Air" ? "#ffffff" : apXsMatColor(ap.clad_material, r);
+        if (ap.kind === "oxide") fillOut = "url(#xsox)";
+        tOut = `outside: ${apXsMatName(ap.clad_material)} · ${fmt(ap.t_clad, 4)} nm`;
+        if (ap.clad_material && ap.clad_material.material === "Air") extra += ' stroke-dasharray="3 2"';
+      } else if (ap.clad === "remove") tOut = "outside: absent";
+      else tOut = `outside: ${r.name} · ${fmt(ap.t_clad, 4)} nm`;
+    }
+    out.push(rect(x0, X(-a), it.yOut, it.hOut, fillOut, tOut, extra), rect(X(a), x1, it.yOut, it.hOut, fillOut, tOut, extra));
+    if (it.kind === "block" && it.rows.length > 1) {
+      const yc = it.yIn + it.hIn / 2 + 4;
+      out.push(`<text x="${(X(-a) + X(a)) / 2}" y="${yc}" text-anchor="middle" font-size="11" fill="#212529" style="paint-order:stroke" stroke="#fff" stroke-width="3">${subSVG(it.label)}</text>`);
+    }
+    // left label column
+    const yl = it.yIn + it.hIn / 2 + 4, name = it.kind === "block" ? it.label : r.name;
+    const short = name.length > 34 ? name.slice(0, 33) + "…" : name;
+    const tt = it.kind === "block" ? `${(it.t / 1000).toFixed(3)} µm` : `${fmt(r.t, 4)} nm`;
+    if (it.hIn > 0) out.push(`<text x="${x0 - 8}" y="${yl}" text-anchor="end" font-size="11" fill="${ap ? "#c92a2a" : "#212529"}" font-weight="${ap ? 600 : 400}">${subSVG(short)} <tspan fill="#868e96" font-weight="400">${tt}</tspan>${tip(name)}</text>`);
+    // right note for an aperture layer: what it is outside
+    if (ap) {
+      const yr = (ap.clad === "remove" ? it.yOut : it.yOut + it.hOut / 2) + 4;
+      const note = ap.core === "remove" ? `absent inside (layer only outside)|layers above step down inside`
+        : ap.clad === "remove" ? "outside: absent|layers above step down" : ap.clad === "replace" ? `outside: ${apXsMatName(ap.clad_material)}, ${fmt(ap.t_clad, 4)} nm` : (ap.t_clad !== r.t ? `outside: ${fmt(ap.t_clad, 4)} nm` : "outside: as entered");
+      out.push(`<line x1="${x1}" y1="${yr - 4}" x2="${xn + 8}" y2="${yr - 4}" stroke="#c92a2a" stroke-width="0.8"/><text x="${xn + 11}" y="${yr}" font-size="11" fill="#c92a2a">${note.split("|").map((t, k) => `<tspan x="${xn + 11}" dy="${k ? 13 : 0}">${subSVG(t)}</tspan>`).join("")}</text>`);
+    }
+  }
+  // exit-medium surface outline (shows a step when the stack is thinner outside)
+  // aperture edges and diameter
+  for (const s of [-a, a]) out.push(`<line x1="${X(s)}" y1="${headH}" x2="${X(s)}" y2="${yBot + subH}" stroke="#2b8a3e" stroke-width="1.2" stroke-dasharray="5 3"/>`);
+  const yd = yBot + subH + 18;
+  out.push(`<line x1="${X(-a)}" y1="${yd}" x2="${X(a)}" y2="${yd}" stroke="#2b8a3e" marker-start="url(#xsarr)" marker-end="url(#xsarr)"/>`,
+    `<text x="${(X(-a) + X(a)) / 2}" y="${yd - 4}" text-anchor="middle" font-size="12" fill="#2b8a3e">D = ${fmt(D, 4)} µm</text>`);
+  // standing wave |E|² of the design (1D, inside the aperture), for the layers drawn one by one
+  if (opts.field && opts.field.z) {
+    const f = opts.field, sx0 = x1 + 10, sx1 = x1 + swW - 6;
+    const E = f.E2, emax = Math.max(...E) || 1, pts = [];
+    for (const it of items) {
+      if (it.kind !== "row" || it.hIn <= 0) continue;
+      const r = it.rows[0], za = r.z0, zb = r.z0 + r.t;
+      for (let i = 0; i < f.z.length; i++) {
+        if (f.z[i] < za || f.z[i] > zb) continue;
+        pts.push([sx0 + (sx1 - sx0) * E[i] / emax, it.yIn + it.hIn * (f.z[i] - za) / r.t]);
+      }
+      pts.push(null);
+    }
+    let d = "", pen = false;
+    for (const p of pts) { if (!p) { pen = false; continue; } d += `${pen ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`; pen = true; }
+    out.push(`<line x1="${sx0}" y1="${headH}" x2="${sx0}" y2="${yBot}" stroke="#ced4da"/><path d="${d}" fill="none" stroke="#d9480f" stroke-width="1.3"/>`,
+      `<text x="${sx0}" y="${headH - 6}" font-size="11" fill="#d9480f">|E|² (1D)</text>`);
+  }
+  const title = `Cross-section through the aperture (schematic: true lateral scale, vertical scale stretched; far layers collapsed)`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Inter, Segoe UI, Arial, sans-serif">
+<defs><pattern id="xsox" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#868e96"/><line x1="0" y1="0" x2="0" y2="6" stroke="#495057" stroke-width="2"/></pattern>
+<pattern id="xsblk" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="10" height="5" fill="#dee2e6"/><rect y="5" width="10" height="5" fill="#f1f3f5"/></pattern>
+<marker id="xsarr" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#2b8a3e"/></marker></defs>
+<rect width="100%" height="100%" fill="#fff"/><text x="8" y="16" font-size="13" fill="#212529">${esc(title)}</text>
+${out.join("\n")}</svg>`;
+}
+function apXSec() {
+  const host = apEl("ap-xsec"); if (!host) return;
+  const a = S.design && S.design.aperture;
+  if (!(a && a.enabled && apLeaves().some((x) => x.L.aperture) && +a.diameter_um > 0)) { host.style.display = "none"; AP.xsSVG = null; return; }
+  let xs;
+  try { xs = call("aperture_cross_section", designJSON()); } catch (e) { host.style.display = "none"; return; }
+  host.style.display = "";
+  const showF = !!apEl("ap-xs-field")?.checked, field = showF && S.analysis && S.analysis.field;
+  const w = Math.max(560, (host.clientWidth || host.parentElement.clientWidth || 760) - 4);
+  AP.xsSVG = apXsSVG(xs, +a.diameter_um, { width: w, field });
+  host.querySelector(".ap-xs-fig") ? (host.querySelector(".ap-xs-fig").innerHTML = AP.xsSVG) : null;
+}
+function apXsExport(fmtx) {
+  if (!AP.xsSVG) return;
+  const name = (S.design.name || "design").replace(/[^\w.-]+/g, "_") + "_aperture_cross_section";
+  if (fmtx === "svg") return download(`${name}.svg`, AP.xsSVG, "image/svg+xml");
+  const img = new Image(), scale = 3;
+  img.onload = () => { const c = document.createElement("canvas"); c.width = img.width * scale; c.height = img.height * scale; const g = c.getContext("2d"); g.scale(scale, scale); g.drawImage(img, 0, 0); c.toBlob((b) => download(`${name}.png`, b, "image/png"), "image/png"); };
+  img.onerror = () => toast("Could not render the PNG; try SVG", true);
+  img.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(AP.xsSVG);
 }
