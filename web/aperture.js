@@ -297,7 +297,7 @@ function apColorOf(r, name) { const i = (r.modes || []).findIndex((m) => `LP${m.
 function apRadial(r) {
   const el = apEl("plot-ap-radial"), a = r.diameter_um / 2;
   const tr = r.modes.map((m, i) => ({ x: m.r_um, y: m.I, mode: "lines", name: `LP<sub>${m.l}${m.m}</sub>`, showlegend: true,
-    line: { color: AP_COLORS[i % AP_COLORS.length], width: i === 0 ? 3 : 1.8 }, hovertemplate: `LP<sub>${m.l}${m.m}</sub><br>r = %{x:.3f} µm<br>|E|² = %{y:.3f}<extra></extra>` }));
+    line: { color: AP_COLORS[i % AP_COLORS.length], width: 2 }, hovertemplate: `LP<sub>${m.l}${m.m}</sub><br>r = %{x:.3f} µm<br>|E|² = %{y:.3f}<extra></extra>` }));
   const rmax = r.modes[0].r_um[r.modes[0].r_um.length - 1];
   Plotly.react(el, tr, { font: PLOT_FONT, margin: { l: 64, r: 20, t: 30, b: 50 }, showlegend: true, legend: apLegend(tr.length, "tr"), title: { text: "Lateral intensity of each mode (peak = 1)", font: { size: 13 }, x: 0.01, xanchor: "left" },
     xaxis: apAx("Radius r (µm)", { range: [0, rmax] }), yaxis: apAx("|E|² (along φ = 0)", { range: [0, 1.05] }),
@@ -318,7 +318,7 @@ function apMap(r) {
   el._apW = W;
   Plotly.react(el, [{ type: "heatmap", x: xs, y: xs, z, colorscale: "Viridis", zmin: 0, zmax: 1, colorbar: { title: { text: "|E|²", side: "right" }, thickness: 12, len: 1, x: 1.03, xanchor: "left", xpad: 0 }, hovertemplate: "x = %{x:.2f} µm<br>y = %{y:.2f} µm<br>|E|² = %{z:.3f}<extra></extra>" }],
     { font: PLOT_FONT, autosize: false, width: mg.l + side + mg.r, height: H, margin: mg,
-      title: { text: `LP<sub>${m.l}${m.m}</sub> near field (λ = ${fmt(m.lambda, 7)} nm)`, font: { size: 13 }, x: 0.5, xanchor: "center", xref: "paper" },
+      title: { text: `LP<sub>${m.l}${m.m}</sub> near field (λ = ${m.lambda.toFixed(2)} nm)`, font: { size: 13 }, x: 0.5, xanchor: "center", xref: "paper" },
       xaxis: apAx("x (µm)", { constrain: "domain" }), yaxis: apAx("y (µm)", { scaleanchor: "x", scaleratio: 1, constrain: "domain" }),
       shapes: [{ type: "circle", xref: "x", yref: "y", x0: -a, x1: a, y0: -a, y1: a, line: { color: "#fff", width: 1.5, dash: "dash" } },
         { type: "line", xref: "x", yref: "y", x0: L.x0, y0: L.y0, x1: L.x1, y1: L.y1, line: { color: "#ff6b6b", width: 2 } }] }, PLOT_CONFIG);
@@ -343,7 +343,7 @@ function apVsD(r) {
   const el = apEl("plot-ap-vsd"), v = r.vs_diameter;
   if (!v) { Plotly.purge(el); return; }
   const tr = Object.entries(v.lambda).map(([name, ys], i) => ({ x: v.D_um, y: ys, mode: "lines", name: name.replace(/^LP(\d)(\d+)$/, "LP<sub>$1$2</sub>"), connectgaps: false, showlegend: ys.some((y) => y != null),
-    line: { color: apColorOf(r, name) || AP_COLORS[i % AP_COLORS.length], width: i === 0 ? 3 : 1.8 }, hovertemplate: `${name.replace(/^LP(\d)(\d+)$/, "LP<sub>$1$2</sub>")}<br>D = %{x:.2f} µm<br>λ = %{y:.4f} nm<extra></extra>` }));
+    line: { color: apColorOf(r, name) || AP_COLORS[i % AP_COLORS.length], width: 2 }, hovertemplate: `${name.replace(/^LP(\d)(\d+)$/, "LP<sub>$1$2</sub>")}<br>D = %{x:.2f} µm<br>λ = %{y:.4f} nm<extra></extra>` }));
   const D = r.diameter_um;
   Plotly.react(el, tr, { font: PLOT_FONT, margin: { l: 72, r: 20, t: 30, b: 50 }, showlegend: true, legend: apLegend(tr.filter((t) => t.showlegend).length, "br"), title: { text: "Mode wavelengths vs aperture diameter", font: { size: 13 }, x: 0.01, xanchor: "left" },
     xaxis: apAx("Aperture diameter D (µm)"), yaxis: apAx("Wavelength (nm)", { tickformat: ".2f" }),
