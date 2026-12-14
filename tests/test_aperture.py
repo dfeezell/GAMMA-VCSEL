@@ -244,3 +244,19 @@ def test_too_weak_step_explains_no_mode():
     r = json.loads(api.aperture_analysis(json.dumps(d), json.dumps({"threshold": False})))
     assert r["guiding"] == "guiding" and r["V"] < 0.3 and not r["modes"]
     assert "too weak" in r["note"] and "µm" in r["note"]
+
+
+def test_mode_lifetime_is_weighted_mean_of_stack_rates_and_drops_with_clad_loss():
+    s = _850_with_oxide()
+    r0 = aperture.analyze(s)
+    tc, tcl = r0["tau_core_ps"], r0["tau_clad_ps"]
+    for m in r0["modes"]:
+        gw = m["gamma_w"]
+        assert 1 / m["tau_ps"] == pytest.approx(gw / tc + (1 - gw) / tcl, rel=1e-12)
+        assert min(tc, tcl) <= m["tau_ps"] <= max(tc, tcl)
+    s.aperture["clad_well_alpha"] = 5000.0
+    r1 = aperture.analyze(s)
+    assert r1["tau_core_ps"] == pytest.approx(tc, rel=1e-9)      # the core stack is untouched
+    assert r1["tau_clad_ps"] < tcl
+    for m0, m1 in zip(r0["modes"], r1["modes"]):
+        assert m1["tau_ps"] < m0["tau_ps"]

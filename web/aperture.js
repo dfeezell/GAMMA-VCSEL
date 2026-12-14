@@ -169,11 +169,11 @@ function apRender() {
   const row = (lab, c, cl, u, def) => `<tr><td>${lab}</td><td class="n">${c}</td><td class="n">${cl}</td><td>${u || ""}</td><td class="def">${def || ""}</td></tr>`;
   const f = (v, d = 6) => (v == null || !Number.isFinite(v) ? "—" : fmt(v, d));
   let h = `<div class="ap-flag-row"><div class="ap-flag ${r.guiding}">${flag}</div><button class="btn sm" id="ap-csv" title="All results of this tab as CSV">CSV</button></div>`;
-  h += `<table class="t res-table"><colgroup><col style="width:27%"><col style="width:13%"><col style="width:13%"><col style="width:7%"><col></colgroup><thead><tr><th>Quantity</th><th class="r">Core (inside)</th><th class="r">Cladding (outside)</th><th>Unit</th><th>Definition</th></tr></thead><tbody>`;
+  h += `<table class="t res-table"><colgroup><col style="width:27%"><col style="width:13%"><col style="width:13%"><col style="width:7%"><col></colgroup><thead><tr><th>Quantity</th><th class="r">Core stack (1D)</th><th class="r">Cladding stack (1D)</th><th>Unit</th><th>Definition</th></tr></thead><tbody>`;
   h += row("Cold-cavity resonance λ", f(r.lambda_core, 7), f(r.lambda_clad, 7), "nm", "real part of the quasi-normal mode of each 1D stack (wells unpumped)");
   h += row("Field-weighted index √⟨n²⟩", f(r.n_core, 5), "", "", "|E|²-weighted over the core stack; reference for n<sub>eff</sub>");
   h += row("Field-weighted group index", f(r.ng_core, 5), f(r.ng_clad, 5), "", "⟨n n<sub>g</sub>⟩/⟨n⟩ (wells: n<sub>g</sub> = n)");
-  h += row("Photon lifetime τ<sub>p</sub> (cold)", f(r.tau_core_ps, 4), f(r.tau_clad_ps, 4), "ps", "from Im λ of each stack's mode, no gain");
+  h += row("Photon lifetime τ<sub>p</sub> (cold)", f(r.tau_core_ps, 4), f(r.tau_clad_ps, 4), "ps", "each 1D stack on its own, as if it filled the whole plane (no gain); a lateral mode's lifetime is in the mode table below");
   h += row("Quality factor Q", f(r.Q_core, 5), f(r.Q_clad, 5), "", "Re λ / (2 Im λ)");
   h += `<tr class="sec"><td colspan="5">Lateral waveguide</td></tr>`;
   const one = (lab, v, u, def) => `<tr><td>${lab}</td><td class="n" colspan="2">${v}</td><td>${u || ""}</td><td class="def">${def || ""}</td></tr>`;
@@ -188,9 +188,9 @@ function apRender() {
   h += `</tbody></table>`;
   if (r.note) h += `<p class="note" style="color:#a61e4d">${r.note}${r.guiding === "anti-guiding" ? " Diffraction / leaky-mode loss of anti-guided apertures comes in Stage B." : ""}</p>`;
   if (r.modes && r.modes.length) {
-    h += `<table class="t res-table" style="margin-top:6px"><thead><tr><th>Mode</th><th class="r">λ (nm)</th><th class="r">Δλ from LP<sub>01</sub> (nm)</th><th class="r">Lateral confinement Γ<sub>lat</sub></th><th class="r">Threshold g<sub>th</sub> (cm<sup>−1</sup>)</th><th class="r">u, w</th><th class="r">Degeneracy</th></tr></thead><tbody>`;
-    r.modes.forEach((m, i) => { h += `<tr><td><span style="display:inline-block;width:12px;height:3px;background:${AP_COLORS[i % AP_COLORS.length]};vertical-align:middle;margin-right:6px"></span>LP<sub>${m.l}${m.m}</sub></td><td class="n">${f(m.lambda, 7)}</td><td class="n">${f(m.dlambda_01, 4)}</td><td class="n">${f(m.gamma_lat, 4)}</td><td class="n">${f(m.gth, 5)}</td><td class="n">${f(m.u, 4)}, ${f(m.w, 4)}</td><td class="n">${m.degeneracy}</td></tr>`; });
-    h += `</tbody></table><p class="note">Per-mode threshold: the mode's decay rate is the field-weighted mean of the core and cladding rates (first-order effective frequency); gain only in the core wells, the wells outside unpumped. Diffraction and scattering at the aperture edge are not included yet (Stage B), so these are lower bounds. Weak-guidance LP modes (Gloge 1971).</p>`;
+    h += `<table class="t res-table" style="margin-top:6px"><thead><tr><th>Mode</th><th class="r">λ (nm)</th><th class="r">Δλ from LP<sub>01</sub> (nm)</th><th class="r">Lateral confinement Γ<sub>lat</sub></th><th class="r">Photon lifetime τ<sub>p</sub> (cold, ps)</th><th class="r">Threshold g<sub>th</sub> (cm<sup>−1</sup>)</th><th class="r">u, w</th><th class="r">Degeneracy</th></tr></thead><tbody>`;
+    r.modes.forEach((m, i) => { h += `<tr><td><span style="display:inline-block;width:12px;height:3px;background:${AP_COLORS[i % AP_COLORS.length]};vertical-align:middle;margin-right:6px"></span>LP<sub>${m.l}${m.m}</sub></td><td class="n">${f(m.lambda, 7)}</td><td class="n">${f(m.dlambda_01, 4)}</td><td class="n">${f(m.gamma_lat, 4)}</td><td class="n">${f(m.tau_ps, 4)}</td><td class="n">${f(m.gth, 5)}</td><td class="n">${f(m.u, 4)}, ${f(m.w, 4)}</td><td class="n">${m.degeneracy}</td></tr>`; });
+    h += `</tbody></table><p class="note">Per-mode lifetime and threshold: the mode's decay rate is the field-weighted mean of the core and cladding rates, 1/τ<sub>p</sub> = Γ<sub>w</sub>/τ<sub>core</sub> + (1 − Γ<sub>w</sub>)/τ<sub>clad</sub> with Γ<sub>w</sub> = N<sub>core</sub>P<sub>core</sub>/(N<sub>core</sub>P<sub>core</sub> + N<sub>clad</sub>P<sub>clad</sub>) (first-order effective frequency); this is the lifetime of the whole apertured cavity for that mode. Gain is only in the core wells; the wells outside are unpumped. Diffraction and scattering at the aperture edge are not included yet (Stage B), so thresholds are lower bounds and lifetimes upper bounds. Weak-guidance LP modes (Gloge 1971).</p>`;
   }
   out.innerHTML = h;
   apEl("ap-csv").addEventListener("click", apCSV);
@@ -286,9 +286,12 @@ const apSubDigits = (t) => String(t).replace(/\d/g, (c) => "₀₁₂₃₄₅�
 const apAx = (title, extra = {}) => Object.assign({ title: { text: title, standoff: 10 }, automargin: true, showline: true, mirror: true, linecolor: "#444", ticks: "outside", gridcolor: "#eef1f5", zeroline: false }, extra);
 
 // mode legend: inside the plot (at the given corner) for up to 8 modes, outside on the right for more
-function apLegend(n, corner) {
+// Legend inside the plot when its entries fit in the plot's height (about 19 px per entry at 11 px font),
+// beside it otherwise. The radial plot has room for a tall legend: r > D/2 is always nearly empty.
+function apLegend(n, corner, el) {
   const base = { font: { size: 11 }, bgcolor: "rgba(255,255,255,0.85)", bordercolor: "#ced4da", borderwidth: 1, tracegroupgap: 0, itemwidth: 30 };
-  if (n > 8) return Object.assign(base, { x: 1.02, xanchor: "left", y: 1, yanchor: "top" });
+  const fit = corner === "tr" ? Math.floor(((el && el.clientHeight) || 360) - 80 - 12) / 19 : 8;
+  if (n > fit) return Object.assign(base, { x: 1.02, xanchor: "left", y: 1, yanchor: "top" });
   return Object.assign(base, corner === "br" ? { x: 0.98, xanchor: "right", y: 0.1, yanchor: "bottom" } : { x: 0.98, xanchor: "right", y: 0.97, yanchor: "top" });
 }
 // one color per mode name, the same in every plot
@@ -299,7 +302,7 @@ function apRadial(r) {
   const tr = r.modes.map((m, i) => ({ x: m.r_um, y: m.I, mode: "lines", name: `LP<sub>${m.l}${m.m}</sub>`, showlegend: true,
     line: { color: AP_COLORS[i % AP_COLORS.length], width: 2 }, hovertemplate: `LP<sub>${m.l}${m.m}</sub><br>r = %{x:.3f} µm<br>|E|² = %{y:.3f}<extra></extra>` }));
   const rmax = r.modes[0].r_um[r.modes[0].r_um.length - 1];
-  Plotly.react(el, tr, { font: PLOT_FONT, margin: { l: 64, r: 20, t: 30, b: 50 }, showlegend: true, legend: apLegend(tr.length, "tr"), title: { text: "Lateral intensity of each mode (peak = 1)", font: { size: 13 }, x: 0.01, xanchor: "left" },
+  Plotly.react(el, tr, { font: PLOT_FONT, margin: { l: 64, r: 20, t: 30, b: 50 }, showlegend: true, legend: apLegend(tr.length, "tr", el), title: { text: "Lateral intensity of each mode (peak = 1)", font: { size: 13 }, x: 0.01, xanchor: "left" },
     xaxis: apAx("Radius r (µm)", { range: [0, rmax] }), yaxis: apAx("|E|² (along φ = 0)", { range: [0, 1.05] }),
     shapes: [{ type: "rect", xref: "x", yref: "paper", x0: 0, x1: a, y0: 0, y1: 1, fillcolor: "rgba(55,178,77,0.08)", line: { width: 0 }, layer: "below" },
       { type: "line", xref: "x", yref: "paper", x0: a, x1: a, y0: 0, y1: 1, line: { color: "#2b8a3e", width: 1.5, dash: "dash" } }],
@@ -363,8 +366,8 @@ function apCSV() {
   s += "\nlayer,kind,core,clad,clad_material,clad_thickness_nm\n";
   for (const L of r.layers) s += `"${L.path}",${L.kind},${L.rule.core},${L.rule.clad},${L.rule.clad_material ? (L.rule.clad_material.material || "n=" + L.rule.clad_material.n_real) : ""},${L.rule.clad_thickness_nm ?? ""}\n`;
   if (r.modes.length) {
-    s += "\nmode,lambda_nm,dlambda_from_LP01_nm,gamma_lat,gth_cm-1,u,w,degeneracy\n";
-    for (const m of r.modes) s += `LP${m.l}${m.m},${m.lambda},${m.dlambda_01},${m.gamma_lat},${m.gth ?? ""},${m.u},${m.w},${m.degeneracy}\n`;
+    s += "\nmode,lambda_nm,dlambda_from_LP01_nm,gamma_lat,tau_p_cold_ps,gth_cm-1,u,w,degeneracy\n";
+    for (const m of r.modes) s += `LP${m.l}${m.m},${m.lambda},${m.dlambda_01},${m.gamma_lat},${m.tau_ps},${m.gth ?? ""},${m.u},${m.w},${m.degeneracy}\n`;
     s += "\nr_um," + r.modes.map((m) => `I_LP${m.l}${m.m}`).join(",") + "\n";
     r.modes[0].r_um.forEach((x, i) => { s += `${x},${r.modes.map((m) => m.I[i]).join(",")}\n`; });
   }
