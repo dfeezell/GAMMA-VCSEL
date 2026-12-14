@@ -398,6 +398,7 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
     }), "aperture", "2D map: color bar not next to the map, or figure wider than the panel");
     ok(await p.evaluate(() => { const g = document.getElementById("plot-ap-radial"); return g._fullLayout.showlegend && g.data.every((t) => /<sub>/.test(t.name)); }), "aperture", "radial plot has no mode legend with subscripts");
     ok(await p.evaluate(() => document.getElementById("plot-ap-vsd")._fullLayout.showlegend), "aperture", "mode-versus-diameter plot has no legend");
+    ok(await p.evaluate(() => { const t = document.body.innerText; return /Core stack \(1D\)/.test(t) && /Cladding stack \(1D\)/.test(t) && /Photon lifetime τp \(cold, ps\)|Photon lifetime τ\s*p\s*\(cold, ps\)/.test(t); }), "aperture", "stack column labels or per-mode lifetime column missing");
     let cut = await p.evaluate(() => { const g = document.getElementById("plot-ap-cut"); return g.data && g.data[0].y; });
     ok(cut && cut.length > 100 && Math.max(...cut) > 0.3, "aperture", "line cut missing or empty");
     await p.locator("#plot-ap-map").scrollIntoViewIfNeeded();

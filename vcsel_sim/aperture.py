@@ -415,6 +415,12 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None) -> 
         r, I = radial_profile(l, u, w, D / 2, r_max)
         mode = {"l": l, "m": m, "name": f"LP{l}{m}", "lambda": lam_m, "u": u, "w": w, "b": w ** 2 / (u ** 2 + w ** 2),
                 "gamma_lat": gl, "degeneracy": 2 if l == 0 else 4, "r_um": r, "I": I}
+        # cold-cavity lifetime of this lateral mode: its decay rate is the field-weighted mean of the core and
+        # cladding stack rates (same first-order effective-frequency weighting as the threshold condition)
+        rc, rcl = 1 / res["tau_core_ps"], 1 / res["tau_clad_ps"]          # 1/inf = 0 for a lossless stack
+        rate = gw * rc + (1 - gw) * rcl
+        mode["gamma_w"] = gw
+        mode["tau_ps"] = float(1 / rate) if rate > 0 else float("inf")
         if th is not None:
             mode["gth"] = _mode_threshold(mc, th, gw, wim_cl)
         res["modes"].append(mode)
