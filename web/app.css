@@ -417,3 +417,6 @@ body.is-busy, body.is-busy * { cursor: progress !important; }
 
 .plot-bar:not(.p3d) [data-pb=rotate] { display: none; }
 #plot-ap-map .svg-container { margin: 0 auto; }
+
+/* aperture mode table: numbers on one line (the table scrolls sideways when the panel is narrow) */
+.ap-modes td.n { white-space: nowrap; }
