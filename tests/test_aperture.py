@@ -303,3 +303,93 @@ def test_taper_to_zero_matches_the_step_and_a_taper_weakens_guiding():
             f.src.aperture["taper"]["profile"] = "parabolic"
     r3 = aperture.analyze(s)        # rounded tip: more of the step near the tip than the wedge
     assert r3["taper"]["dn_eff"][0] > r2["taper"]["dn_eff"][0]
+
+
+# ------------------------------------------------------------------------------------------------ mesa sidewall
+def _exact_three_region_det(l, a, b, lc, lcl, Nc, Ncl, d_eps):
+    """Characteristic determinant of the exact three-region step (core J_l | cladding I_l, K_l | etched K_l),
+    continuity of Phi and Phi' at r = a and r = b (mpmath, 30 digits)."""
+    mp = pytest.importorskip("mpmath")
+    mp.mp.dps = 30
+
+    def det(lam):
+        lam = mp.mpf(lam)
+        k0 = 2 * mp.pi / lam
+        nc, ncl = Nc * (1 - lam ** 2 / lc ** 2), Ncl * (1 - lam ** 2 / lcl ** 2)
+        kc, q, p = k0 * mp.sqrt(nc), k0 * mp.sqrt(-ncl), k0 * mp.sqrt(-(ncl + d_eps))
+        dK = lambda x: -mp.besselk(l + 1, x) + l / x * mp.besselk(l, x)
+        sI, sK, sM = mp.besseli(l, q * b), mp.besselk(l, q * a), mp.besselk(l, p * b)
+        M = mp.matrix([
+            [mp.besselj(l, kc * a), -mp.besseli(l, q * a) / sI, -mp.besselk(l, q * a) / sK, 0],
+            [kc * mp.besselj(l, kc * a, 1), -q * mp.besseli(l, q * a, 1) / sI, -q * dK(q * a) / sK, 0],
+            [0, mp.besseli(l, q * b) / sI, mp.besselk(l, q * b) / sK, -1],
+            [0, q * mp.besseli(l, q * b, 1) / sI, q * dK(q * b) / sK, -p * dK(p * b) / sM]])
+        return mp.det(M)
+    return det
+
+
+@pytest.mark.parametrize("d_eps", [-0.5, -0.03])
+def test_mesa_modes_match_the_exact_three_region_step(d_eps):
+    """Finite-volume solver with a mesa wall 2.5 µm outside a 25 µm aperture vs the exact Bessel solution."""
+    mp = pytest.importorskip("mpmath")
+    a, b, lc, lcl, N = 12500.0, 15000.0, 1310.0, 1309.7, 11.7
+    fv = aperture._mesa_modes(a, 0.0, [], lc, lcl, N, N, b, d_eps, 12)
+    for l in (0, 1):
+        lam_fv = [m[2] for m in fv if m[0] == l][0]
+        det = _exact_three_region_det(l, a, b, lc, lcl, N, N, d_eps)
+        lo, hi = lam_fv - 3e-4, lam_fv + 3e-4
+        assert det(lo) * det(hi) < 0                                  # the exact root is within 0.3 pm
+        exact = float(mp.findroot(det, (lo, hi), solver="anderson"))
+        assert abs(lam_fv - exact) < 1e-4                              # below 0.1 pm
+
+
+def _850_mesa(Dm, dep_um, fill=None):
+    s = _850_with_oxide()
+    s.aperture["diameter_um"] = 6.0
+    s.aperture["mesa"] = {"enabled": True, "diameter_um": Dm, "etch_depth_um": dep_um,
+                          "fill": fill or {"material": "Air"}}
+    return s
+
+
+def test_far_mesa_changes_nothing_and_a_near_wall_shows_up():
+    s = _850_mesa(80.0, 5.0)
+    r0 = aperture.analyze(_850_with_oxide_d(6.0))
+    rf = aperture.analyze(s)
+    assert rf["mesa"]["d_eps"] < 0 and 0 < rf["mesa"]["etched_share"] < 1
+    for m0, m1 in zip(r0["modes"][:4], rf["modes"][:4]):
+        assert m0["name"] == m1["name"] and abs(m0["lambda"] - m1["lambda"]) < 1e-4
+        assert m1["p_wall"] < 1e-12
+    rn = aperture.analyze(_850_mesa(8.0, 5.0))                          # wall 1 µm from the aperture edge
+    assert rn["modes"][0]["p_wall"] > rf["modes"][0]["p_wall"] and rn["modes"][0]["I_wall"] > 1e-6
+    assert rn["modes"][0]["lambda"] < r0["modes"][0]["lambda"]           # pushed inward: shorter wavelength
+    assert [m["p_wall"] for m in rn["modes"][:3]] == sorted(m["p_wall"] for m in rn["modes"][:3])
+
+
+def _850_with_oxide_d(D):
+    s = _850_with_oxide()
+    s.aperture["diameter_um"] = D
+    return s
+
+
+def test_mesa_region_depth_fill_and_errors():
+    s = _850_mesa(10.0, 1.0)
+    clad = aperture.region_structure(s, "clad")
+    r1 = aperture.mesa_region(clad, 1000.0, {"material": "Air"}, 850.0)
+    r2 = aperture.mesa_region(clad, 3000.0, {"material": "Air"}, 850.0)
+    rb = aperture.mesa_region(clad, 3000.0, {"index_mode": "fixed", "n_real": 1.54, "n_imag": 0.0}, 850.0)
+    assert r1["etched_share"] < r2["etched_share"] and r2["d_eps"] < r1["d_eps"] < 0
+    assert r2["d_eps"] < rb["d_eps"] < 0                                 # BCB-like fill: a smaller step than air
+    assert aperture.mesa_region(clad, 1e-9, {"material": "Air"}, 850.0)["d_eps"] == pytest.approx(0.0, abs=1e-9)
+    big = aperture.mesa_region(clad, 1e7, {"material": "Air"}, 850.0)
+    assert big["through"] and big["etched_share"] == pytest.approx(1.0)
+    with pytest.raises(ValueError, match="mesa"):
+        aperture.analyze(_850_mesa(6.0, 1.0))                           # no wider than the aperture
+
+
+def test_antiguiding_aperture_inside_a_mesa_has_mesa_guided_modes():
+    s = _separable(-2 * 3.3 * 0.003, True)
+    s.aperture = {"diameter_um": 6.0}
+    assert aperture.analyze(s, with_threshold=False)["modes"] == []
+    s.aperture["mesa"] = {"enabled": True, "diameter_um": 10.0, "etch_depth_um": 1e4, "fill": {"material": "Air"}}
+    r = aperture.analyze(s, with_threshold=False)
+    assert r["guiding"] == "anti-guiding" and r["modes"] and "mesa" in r["note"]

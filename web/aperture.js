@@ -22,7 +22,15 @@ const AP_ACT = [["keep", "as entered"], ["remove", "absent"], ["replace", "repla
 const AP_COLORS = ["#d9480f", "#1c7ed6", "#37b24d", "#7048e8", "#f59f00", "#0ca678", "#e64980", "#495057", "#74b816", "#1098ad", "#ae3ec9", "#f76707"];
 
 function initApertureTab() {
-  ["ap-on", "ap-d", "ap-disp", "ap-wa"].forEach((id) => apEl(id).addEventListener("change", () => { apToDesign(); changed(); }));
+  ["ap-on", "ap-d", "ap-disp", "ap-wa", "ap-mesa-on", "ap-mesa-d", "ap-mesa-dep"].forEach((id) => apEl(id).addEventListener("change", () => { apToDesign(); changed(); }));
+  apEl("ap-mesa-fill").addEventListener("change", (e) => {
+    const k = e.target.dataset.k; if (!k || !S.design) return;
+    apToDesign();
+    const m = S.design.aperture.mesa, spec = m.fill || { material: "Air" }, f = k.split(".")[1], val = e.target.value;
+    if (f === "material") m.fill = val === "__fixed" ? { index_mode: "fixed", n_real: spec.index_mode === "fixed" ? spec.n_real : 1.54, n_imag: 0 } : { material: val, x: 0, y: 0 };
+    else m.fill = Object.assign({}, spec, { [f]: Number(val) });
+    apMesaFillUI(); changed();
+  });
   apEl("ap-add").addEventListener("change", apAddLayer);
   apEl("ap-xs-field").addEventListener("change", apXSec);
   apEl("ap-xs-png").addEventListener("click", () => apXsExport("png"));
@@ -43,6 +51,9 @@ function apToDesign() {
   const d = apEl("ap-d").value.trim(), wa = apEl("ap-wa").value.trim();
   const a = { enabled: apEl("ap-on").checked, diameter_um: d === "" ? null : Number(d), dispersion: apEl("ap-disp").value };
   if (wa !== "" && Number(wa) !== 0) a.clad_well_alpha = Number(wa);
+  const old = (S.design.aperture && S.design.aperture.mesa) || {}, md = apEl("ap-mesa-d").value.trim(), mdep = apEl("ap-mesa-dep").value.trim();
+  if (apEl("ap-mesa-on").checked || old.diameter_um != null)
+    a.mesa = { enabled: apEl("ap-mesa-on").checked, diameter_um: md === "" ? null : Number(md), etch_depth_um: mdep === "" ? null : Number(mdep), fill: old.fill || { material: "Air" } };
   S.design.aperture = a;
 }
 
@@ -52,6 +63,11 @@ function apFromDesign() {
   apEl("ap-d").value = a.diameter_um ?? 5;
   apEl("ap-disp").value = a.dispersion === "hadley" ? "hadley" : "dispersive";
   apEl("ap-wa").value = a.clad_well_alpha ?? 0;
+  const m = a.mesa || {};
+  apEl("ap-mesa-on").checked = !!m.enabled;
+  apEl("ap-mesa-d").value = m.diameter_um ?? "";
+  apEl("ap-mesa-dep").value = m.etch_depth_um ?? "";
+  apMesaFillUI();
   AP.res = null;
   apLayersUI();
   apRender();
@@ -84,6 +100,11 @@ function apAddLayer() {
     apEl("ap-on").checked = true; if (!apEl("ap-d").value) apEl("ap-d").value = 5; apToDesign();
   }
   changed(); apLayersUI();
+}
+
+function apMesaFillUI() {
+  const m = (S.design && S.design.aperture && S.design.aperture.mesa) || {};
+  apEl("ap-mesa-fill").innerHTML = `<span title="What fills the etched region outside the mesa">Fill</span> ${apMatSelect(m.fill || { material: "Air" }, "fill")}`;
 }
 
 function apMatSelect(spec, key) {
@@ -214,12 +235,21 @@ function apRender() {
     h += one("Single-mode diameter limit", f(r.d_single_mode_um, 4), "µm", "D at which V = 2.405 (LP<sub>11</sub> cutoff)");
     if (r.gth_core != null) h += one("Threshold gain of the core stack (1D)", f(r.gth_core, 5), "cm<sup>−1</sup>", "plane-wave threshold of the core stack (the Results tab value when the core is the design as entered)");
   }
+  if (r.mesa) {
+    const M = r.mesa;
+    h += `<tr class="sec"><td colspan="5">Mesa sidewall</td></tr>`;
+    h += one("Mesa diameter / etch depth", `${f(M.diameter_um, 4)} / ${f(M.etch_depth_um, 4)}`, "µm", `the etch ends in ${esc(M.ends_in)} (the stack outside the aperture is ${f(M.stack_nm / 1000, 4)} µm thick); fill ${esc(apXsMatName(M.fill))}, n = ${f(M.n_fill, 4)}`);
+    h += one("Gap from the aperture edge to the wall", f(M.wall_gap_um, 4), "µm", r.taper ? "from the end of the taper" : "D<sub>mesa</sub>/2 − D/2");
+    h += one("Index step of the etched region Δε", f(M.d_eps, 4), "", "ν<sub>mesa</sub> = ν<sub>clad</sub> + Δε, Δε = ⟨ε<sub>fill</sub> − ε⟩ over the etched-off layers, weighted by the cladding stack’s |E|² (first-order effective index)");
+    h += one("Share of the cladding |E|² that is etched away", f(M.etched_share, 4), "", "how much of the vertical standing wave lies above the etch depth");
+  }
   h += `</tbody></table>`;
   if (r.note) h += `<p class="note" style="color:#a61e4d">${r.note}${r.guiding === "anti-guiding" ? " Diffraction / leaky-mode loss of anti-guided apertures comes in Stage B." : ""}</p>`;
   if (r.modes && r.modes.length) {
-    h += `<table class="t res-table" style="margin-top:6px"><thead><tr><th>Mode</th><th class="r">λ (nm)</th><th class="r">Δλ from LP<sub>01</sub> (nm)</th><th class="r">Lateral confinement Γ<sub>lat</sub></th><th class="r">Photon lifetime τ<sub>p</sub> (cold, ps)</th><th class="r">Threshold g<sub>th</sub> (cm<sup>−1</sup>)</th><th class="r">u, w</th><th class="r">Degeneracy</th></tr></thead><tbody>`;
-    r.modes.forEach((m, i) => { h += `<tr><td><span style="display:inline-block;width:12px;height:3px;background:${AP_COLORS[i % AP_COLORS.length]};vertical-align:middle;margin-right:6px"></span>LP<sub>${m.l}${m.m}</sub></td><td class="n">${f(m.lambda, 7)}</td><td class="n">${f(m.dlambda_01, 4)}</td><td class="n">${f(m.gamma_lat, 4)}</td><td class="n">${f(m.tau_ps, 4)}</td><td class="n">${f(m.gth, 5)}</td><td class="n">${m.u == null ? "graded" : `${f(m.u, 4)}, ${f(m.w, 4)}`}</td><td class="n">${m.degeneracy}</td></tr>`; });
-    h += `</tbody></table><p class="note">Per-mode lifetime and threshold: the mode's decay rate is the field-weighted mean of the core and cladding rates, 1/τ<sub>p</sub> = Γ<sub>w</sub>/τ<sub>core</sub> + (1 − Γ<sub>w</sub>)/τ<sub>clad</sub> with Γ<sub>w</sub> = N<sub>core</sub>P<sub>core</sub>/(N<sub>core</sub>P<sub>core</sub> + N<sub>clad</sub>P<sub>clad</sub>) (first-order effective frequency); this is the lifetime of the whole apertured cavity for that mode. Gain is only in the core wells; the wells outside are unpumped. Diffraction and scattering at the aperture edge are not included yet (Stage B), so thresholds are lower bounds and lifetimes upper bounds. Weak-guidance LP modes (Gloge 1971).</p>`;
+    const ms = !!r.mesa, e = (v) => (v == null || !Number.isFinite(v) ? "—" : v === 0 ? "0" : v.toExponential(2));
+    h += `<div class="table-scroll"><table class="t res-table ap-modes" style="margin-top:6px"><thead><tr><th>Mode</th><th class="r">λ (nm)</th><th class="r">Δλ from LP<sub>01</sub> (nm)</th><th class="r">Lateral confinement Γ<sub>lat</sub></th><th class="r">Photon lifetime τ<sub>p</sub> (cold, ps)</th><th class="r">Threshold g<sub>th</sub> (cm<sup>−1</sup>)</th>${ms ? `<th class="r" title="Fraction of the mode's power beyond the mesa wall (in the etched region)">Power beyond the wall</th><th class="r" title="|E|² at the mesa wall relative to the mode's peak">|E|² at the wall / peak</th>` : ""}<th class="r">u, w</th><th class="r">Degeneracy</th></tr></thead><tbody>`;
+    r.modes.forEach((m, i) => { h += `<tr><td><span style="display:inline-block;width:12px;height:3px;background:${AP_COLORS[i % AP_COLORS.length]};vertical-align:middle;margin-right:6px"></span>LP<sub>${m.l}${m.m}</sub></td><td class="n">${f(m.lambda, 7)}</td><td class="n">${f(m.dlambda_01, 4)}</td><td class="n">${f(m.gamma_lat, 4)}</td><td class="n">${f(m.tau_ps, 4)}</td><td class="n">${m.gth == null && r.gth_core != null ? "not reached" : f(m.gth, 5)}</td>${ms ? `<td class="n">${e(m.p_wall)}</td><td class="n">${e(m.I_wall)}</td>` : ""}<td class="n">${m.u == null ? "graded" : `${f(m.u, 4)}, ${f(m.w, 4)}`}</td><td class="n">${m.degeneracy}</td></tr>`; });
+    h += `</tbody></table></div><p class="note">Per-mode lifetime and threshold: the mode's decay rate is the field-weighted mean of the core and cladding rates, 1/τ<sub>p</sub> = Γ<sub>w</sub>/τ<sub>core</sub> + (1 − Γ<sub>w</sub>)/τ<sub>clad</sub> with Γ<sub>w</sub> = N<sub>core</sub>P<sub>core</sub>/(N<sub>core</sub>P<sub>core</sub> + N<sub>clad</sub>P<sub>clad</sub>) (first-order effective frequency); this is the lifetime of the whole apertured cavity for that mode. Gain is only in the core wells; the wells outside are unpumped. Diffraction and scattering at the aperture edge are not included yet (Stage B), so thresholds are lower bounds and lifetimes upper bounds. Weak-guidance LP modes (Gloge 1971).${r.mesa ? " Mesa: the etched region is a third lateral region (ν<sub>clad</sub> + Δε); scattering by a rough sidewall is not included yet, and it grows with the power beyond the wall and |E|² at the wall shown here." : ""}</p>`;
   }
   out.innerHTML = h;
   apEl("ap-csv").addEventListener("click", apCSV);
@@ -253,7 +283,12 @@ function apIntensity(m, x, y) {
   return m.l ? Ir * Math.cos(m.l * Math.atan2(y, x)) ** 2 : Ir;
 }
 function apMode(r) { return r && r.modes && r.modes.length ? r.modes[Math.min(+apEl("ap-mode").value || 0, r.modes.length - 1)] : null; }
-function apHalfWidth(r, m) { const a = r.diameter_um / 2; return Math.min(m.r_um[m.r_um.length - 1], Math.max(1.6 * a, a + 1.5)); }
+function apHalfWidth(r, m) {
+  const a = r.diameter_um / 2, w = Math.max(1.6 * a, a + 1.5);
+  // with a mesa wall nearby, show it (and a little beyond)
+  const wm = r.mesa && r.mesa.diameter_um / 2 < 2.5 * a ? Math.max(w, 1.05 * r.mesa.diameter_um / 2) : w;
+  return Math.min(m.r_um[m.r_um.length - 1], wm);
+}
 function apGrid(m, R, N) {
   const xs = []; for (let i = 0; i < N; i++) xs.push(-R + 2 * R * i / (N - 1));
   return { xs, z: xs.map((y) => xs.map((x) => apIntensity(m, x, y))) };
@@ -337,12 +372,15 @@ function apRadial(r) {
   const rEnd = a + (T ? T.length_um : 0); px.push(rEnd, rmax); py.push(0, 0);
   tr.push({ x: px, y: py, mode: "lines", name: "n<sub>eff</sub>(r), scaled", showlegend: true, line: { color: "#868e96", width: 1.5, dash: "dot", shape: "hv" },
     hovertemplate: "r = %{x:.3f} µm<br>(n<sub>eff</sub>(r) − n<sub>eff,clad</sub>) / Δn<sub>eff</sub> = %{y:.3f}<extra></extra>" });
-  Plotly.react(el, tr, { font: PLOT_FONT, margin: { l: 64, r: 20, t: 30, b: 50 }, showlegend: true, legend: apLegend(tr.length, "tr", el), title: { text: "Lateral intensity of each mode (peak = 1)", font: { size: 13 }, x: 0.01, xanchor: "left" },
+  Plotly.react(el, tr, { font: PLOT_FONT, margin: { l: 64, r: 20, t: 30, b: 50 }, showlegend: true, legend: r.mesa ? apLegend(99, "tr", el) : apLegend(tr.length, "tr", el), title: { text: "Lateral intensity of each mode (peak = 1)", font: { size: 13 }, x: 0.01, xanchor: "left" },
     xaxis: apAx("Radius r (µm)", { range: [0, rmax] }), yaxis: apAx("|E|² (along φ = 0)", { range: [0, 1.05] }),
     shapes: [{ type: "rect", xref: "x", yref: "paper", x0: 0, x1: a, y0: 0, y1: 1, fillcolor: "rgba(55,178,77,0.08)", line: { width: 0 }, layer: "below" },
       { type: "line", xref: "x", yref: "paper", x0: a, x1: a, y0: 0, y1: 1, line: { color: "#2b8a3e", width: 1.5, dash: "dash" } }]
-      .concat(T ? [{ type: "rect", xref: "x", yref: "paper", x0: a, x1: a + T.length_um, y0: 0, y1: 1, fillcolor: "rgba(247,103,7,0.08)", line: { width: 0 }, layer: "below" }] : []),
-    annotations: [{ xref: "x", yref: "paper", x: a, y: 1, text: "aperture edge", showarrow: false, xanchor: "left", yanchor: "top", font: { size: 11, color: "#2b8a3e" }, xshift: 3 }] }, PLOT_CONFIG);
+      .concat(T ? [{ type: "rect", xref: "x", yref: "paper", x0: a, x1: a + T.length_um, y0: 0, y1: 1, fillcolor: "rgba(247,103,7,0.08)", line: { width: 0 }, layer: "below" }] : [])
+      .concat(r.mesa ? [{ type: "rect", xref: "x", yref: "paper", x0: r.mesa.diameter_um / 2, x1: 1e4, y0: 0, y1: 1, fillcolor: "rgba(73,80,87,0.10)", line: { width: 0 }, layer: "below" },
+        { type: "line", xref: "x", yref: "paper", x0: r.mesa.diameter_um / 2, x1: r.mesa.diameter_um / 2, y0: 0, y1: 1, line: { color: "#495057", width: 2 } }] : []),
+    annotations: [{ xref: "x", yref: "paper", x: a, y: 1, text: "aperture edge", showarrow: false, xanchor: "left", yanchor: "top", font: { size: 11, color: "#2b8a3e" }, xshift: 3 }]
+      .concat(r.mesa ? [{ xref: "x", yref: "paper", x: r.mesa.diameter_um / 2, y: 0.03, text: "mesa wall", showarrow: false, xanchor: "left", yanchor: "bottom", font: { size: 11, color: "#495057" }, xshift: 3 }] : []) }, PLOT_CONFIG);
 }
 
 function apMap(r) {
@@ -360,6 +398,7 @@ function apMap(r) {
       title: { text: `LP<sub>${m.l}${m.m}</sub> near field (λ = ${m.lambda.toFixed(2)} nm)`, font: { size: 13 }, x: 0.5, xanchor: "center", xref: "paper" },
       xaxis: apAx("x (µm)", { constrain: "domain" }), yaxis: apAx("y (µm)", { scaleanchor: "x", scaleratio: 1, constrain: "domain" }),
       shapes: [{ type: "circle", xref: "x", yref: "y", x0: -a, x1: a, y0: -a, y1: a, line: { color: "#fff", width: 1.5, dash: "dash" } },
+        ...(r.mesa && r.mesa.diameter_um / 2 <= R ? [{ type: "circle", xref: "x", yref: "y", x0: -r.mesa.diameter_um / 2, x1: r.mesa.diameter_um / 2, y0: -r.mesa.diameter_um / 2, y1: r.mesa.diameter_um / 2, line: { color: "#f8f9fa", width: 2.5 } }] : []),
         { type: "line", xref: "x", yref: "y", x0: L.x0, y0: L.y0, x1: L.x1, y1: L.y1, line: { color: "#ff6b6b", width: 2 } }] }, PLOT_CONFIG);
   if (!el._apRO) {      // the figure has a fixed size: redraw it when the panel width changes
     el._apRO = new ResizeObserver(() => { const w = el.parentElement.clientWidth; if (AP.res && el.data && Math.abs(w - (el._apW || 0)) > 4) apMap(AP.res); });
@@ -400,11 +439,12 @@ function apCSV() {
   for (const k of ["diameter_um", "dispersion", "guiding", "lambda_core", "lambda_clad", "dlambda", "n_core", "n_clad", "dn_eff", "dn_rel", "dn_hadley", "V", "d_single_mode_um",
     "ng_core", "ng_clad", "N_core", "N_clad", "tau_core_ps", "tau_clad_ps", "Q_core", "Q_clad", "gth_core", "clad_well_alpha"]) if (r[k] != null) s += `${k},${r[k]}\n`;
   if (r.taper) { s += "\ntaper_ring_r_um,lambda_local_nm,N_local,dn_eff_below_core\n"; r.taper.r_um.forEach((x, i) => { s += `${x},${r.taper.lambda[i]},${r.taper.N[i]},${r.taper.dn_eff[i]}\n`; }); }
+  if (r.mesa) { const M = r.mesa; s += `\nmesa_diameter_um,${M.diameter_um}\nmesa_etch_depth_um,${M.etch_depth_um}\nmesa_fill,"${apXsMatName(M.fill)}"\nmesa_n_fill,${M.n_fill}\nmesa_etch_ends_in,"${M.ends_in}"\nmesa_wall_gap_um,${M.wall_gap_um}\nmesa_d_eps,${M.d_eps}\nmesa_etched_share,${M.etched_share}\n`; }
   s += "\nlayer,kind,core,clad,clad_material,clad_thickness_nm,taper_um,taper_profile\n";
   for (const L of r.layers) s += `"${L.path}",${L.kind},${L.rule.core},${L.rule.clad},${L.rule.clad_material ? (L.rule.clad_material.material || "n=" + L.rule.clad_material.n_real) : ""},${L.rule.clad_thickness_nm ?? ""},${((r.taper && r.taper.layers.find((x) => x.path === L.path)) || {}).length_um ?? ""},${((r.taper && r.taper.layers.find((x) => x.path === L.path)) || {}).profile ?? ""}\n`;
   if (r.modes.length) {
-    s += "\nmode,lambda_nm,dlambda_from_LP01_nm,gamma_lat,tau_p_cold_ps,gth_cm-1,u,w,degeneracy\n";
-    for (const m of r.modes) s += `LP${m.l}${m.m},${m.lambda},${m.dlambda_01},${m.gamma_lat},${m.tau_ps},${m.gth ?? ""},${m.u},${m.w},${m.degeneracy}\n`;
+    s += "\nmode,lambda_nm,dlambda_from_LP01_nm,gamma_lat,tau_p_cold_ps,gth_cm-1,u,w,degeneracy" + (r.mesa ? ",power_beyond_wall,I_wall_over_peak" : "") + "\n";
+    for (const m of r.modes) s += `LP${m.l}${m.m},${m.lambda},${m.dlambda_01},${m.gamma_lat},${m.tau_ps},${m.gth ?? ""},${m.u},${m.w},${m.degeneracy}${r.mesa ? `,${m.p_wall},${m.I_wall}` : ""}\n`;
     s += "\nr_um," + r.modes.map((m) => `I_LP${m.l}${m.m}`).join(",") + "\n";
     r.modes[0].r_um.forEach((x, i) => { s += `${x},${r.modes.map((m) => m.I[i]).join(",")}\n`; });
   }
@@ -484,10 +524,17 @@ function apXsSVG(xs, D, opts = {}) {
   const W = Math.max(720, opts.width || 940), labW = Math.round(Math.min(290, Math.max(180, 0.27 * W))), swW = opts.field ? 70 : 0,
     padR = Math.round(Math.min(240, Math.max(150, 0.19 * W)));
   const maxLab = Math.max(14, Math.floor((labW - 70) / 6.3)), noteChars = Math.max(16, Math.floor((padR - 16) / 6.2));
-  const x0 = labW, x1 = W - padR - swW, a = D / 2, R = a + Math.max(0.6 * a, 2), xn = x1 + swW;   // xn: notes column
-  const X = (r) => x0 + (x1 - x0) * (r + R) / (2 * R);
   const items = apXsItems(xs);
-  const topH = 22, subH = 26, headH = 40, dimH = 34;
+  const Lmax = Math.max(0, ...items.map((it) => (it.kind === "row" && it.rows[0].ap && it.rows[0].ap.taper ? it.rows[0].ap.taper.length_um : 0)));
+  // drawn half width: the aperture, its taper and some cladding; a mesa wall is drawn when it is near enough
+  // to show at true scale (otherwise its position is written below the drawing)
+  const a = D / 2, Rm = opts.mesa ? +opts.mesa.diameter_um / 2 : 0;
+  let R = Math.max(a + Math.max(0.6 * a, 2), a + Lmax + Math.max(0.15 * a, 1));
+  const mesaIn = Rm > a + Lmax && Rm <= 2.5 * (a + Lmax) + 2;
+  if (mesaIn) R = Math.max(R, Rm + Math.max(0.12 * Rm, 1.5));
+  const x0 = labW, x1 = W - padR - swW, xn = x1 + swW;   // xn: notes column
+  const X = (r) => x0 + (x1 - x0) * (r + R) / (2 * R);
+  const topH = 22, subH = 26, headH = 40, dimH = opts.mesa ? 54 : 34;
   // heights inside / outside from the substrate up
   const totIn = items.reduce((s, it) => s + it.hIn, 0), totOut = items.reduce((s, it) => s + it.hOut, 0);
   const tot = Math.max(totIn, totOut), yBot = headH + topH + tot, H = yBot + subH + dimH;
@@ -504,7 +551,6 @@ function apXsSVG(xs, D, opts = {}) {
   // positions as functions of r (right half; mirrored): each aperture layer goes from its inside height to its
   // outside height with its taper fraction g(r) (a step at D/2 without a taper), and every layer above follows
   const gOf = (ap, rr) => { if (rr <= a) return 0; const t = ap.taper; if (!t) return 1; const u = Math.min(1, (rr - a) / t.length_um); return t.profile === "parabolic" ? Math.sqrt(u) : u; };
-  const Lmax = Math.max(0, ...items.map((it) => (it.kind === "row" && it.rows[0].ap && it.rows[0].ap.taper ? it.rows[0].ap.taper.length_um : 0)));
   const rs = [0, a, a + 1e-6 * Math.max(a, 1)];
   if (Lmax > 0) for (let j = 1; j <= 32; j++) rs.push(a + Lmax * Math.pow(j / 32, 2) );
   rs.push(R); rs.sort((p, q) => p - q);
@@ -556,6 +602,38 @@ function apXsSVG(xs, D, opts = {}) {
     const band = (rr) => { const g = geoAt(rr), m = g[k] + hAt(it, rr) / 2; return [m - 4, m + 4]; };
     out.push(poly(k, 0, R, band, "#ffffff", `${it.rows[0].name}: ${fmt(it.t, 4)} nm (break: the middle is not drawn)`, 'stroke="#868e96" stroke-width="0.8" stroke-dasharray="4 2"'));
   });
+  // mesa: everything above the etch depth is replaced by the fill beyond the wall
+  if (opts.mesa) {
+    const dep = +opts.mesa.etch_depth_um * 1000;
+    let z = 0, yDep = yBot + Math.min(subH - 4, 8);
+    for (const it of items) {
+      const r0 = it.rows[0], ap = it.kind === "row" && r0.ap, tOut = it.kind === "block" ? it.t : ap ? ap.t_clad : r0.t;
+      if (!(tOut > 0) || !(it.hOut > 0)) { continue; }
+      if (dep <= z + tOut) {
+        const u = dep - z;
+        if (!it.brk) yDep = it.yOut + it.hOut * u / tOut;
+        else { const dt = u * it.brk.k, db = (tOut - u) * it.brk.k; yDep = dt <= it.brk.seg ? it.yOut + dt : db <= it.brk.seg ? it.yOut + it.hOut - db : it.yOut + it.hOut / 2; }
+        break;
+      }
+      z += tOut;
+    }
+    const yTop = items.length ? items[0].yOut : yBot, fl = opts.mesa.fill || { material: "Air" };
+    const air = !fl.index_mode && (fl.material || "Air") === "Air";
+    const fillC = air ? "#ffffff" : apXsMatColor(fl, items[0].rows[0]);
+    const tf = `etched region: ${apXsMatName(fl)} down to ${fmt(dep / 1000, 4)} µm`;
+    if (mesaIn) {
+      for (const sg of [-1, 1]) {
+        const xa = Math.min(X(sg * Rm), X(sg * R)), xb = Math.max(X(sg * Rm), X(sg * R));
+        out.push(rect(xa, xb, yTop - 0.5, yDep - yTop + 0.5, fillC, tf, 'stroke="none"'));
+        out.push(`<polyline points="${X(sg * Rm).toFixed(1)},${(yTop - 0.5).toFixed(1)} ${X(sg * Rm).toFixed(1)},${yDep.toFixed(1)} ${X(sg * R).toFixed(1)},${yDep.toFixed(1)}" fill="none" stroke="#212529" stroke-width="2">${tip(`mesa wall at r = ${fmt(Rm, 4)} µm; ${tf}`)}</polyline>`);
+      }
+      out.push(`<text x="${(X(Rm) + X(R)) / 2}" y="${(yTop + Math.min(yDep, yTop + 40)) / 2 + 4}" text-anchor="middle" font-size="10.5" fill="#495057" style="paint-order:stroke" stroke="#fff" stroke-width="3">${air ? "air" : subSVG(apXsMatName(fl))}</text>`);
+    }
+    const ydm = yBot + subH + 38;
+    if (mesaIn) out.push(`<line x1="${X(-Rm)}" y1="${ydm}" x2="${X(Rm)}" y2="${ydm}" stroke="#212529" marker-start="url(#xsarrk)" marker-end="url(#xsarrk)"/>`);
+    out.push(`<text x="${(X(-a) + X(a)) / 2}" y="${ydm - 8}" text-anchor="middle" font-size="12" fill="#212529">D<tspan baseline-shift="sub" font-size="9">mesa</tspan> = ${fmt(2 * Rm, 4)} µm${mesaIn ? "" : " (the wall is beyond the drawing)"}, etched ${fmt(dep / 1000, 4)} µm</text>`);
+  }
+  const notes = [];
   for (const it of items) {
     const r = it.rows[0], ap = it.kind === "row" && r.ap;
     if (it.kind === "block" && it.rows.length > 1) {
@@ -572,8 +650,17 @@ function apXsSVG(xs, D, opts = {}) {
       const yr = (ap.clad === "remove" ? it.yOut : it.yOut + it.hOut / 2) + 4;
       const note = ap.core === "remove" ? `absent inside (layer only outside)|layers above step down inside`
         : ap.clad === "remove" ? `outside: absent|layers above step down${ap.taper ? `|${ap.taper.profile} taper, ${fmt(ap.taper.length_um, 4)} µm` : ""}` : ap.clad === "replace" ? `outside: ${apXsMatName(ap.clad_material)}, ${fmt(ap.t_clad, 4)} nm${ap.taper ? `|${ap.taper.profile} taper, ${fmt(ap.taper.length_um, 4)} µm` : ""}` : (ap.t_clad !== r.t ? `outside: ${fmt(ap.t_clad, 4)} nm` : "outside: as entered");
-      out.push(`<line x1="${x1}" y1="${yr - 4}" x2="${xn + 8}" y2="${yr - 4}" stroke="#c92a2a" stroke-width="0.8"/><text x="${xn + 11}" y="${yr}" font-size="11" fill="#c92a2a">${apXsWrap(note, noteChars).map((t, k) => `<tspan x="${xn + 11}" dy="${k ? 13 : 0}">${subSVG(t)}</tspan>`).join("")}</text>`);
+      notes.push({ y: yr - 4, lines: apXsWrap(note, noteChars) });
     }
+  }
+  // notes: in order down the page, each one moved down just enough not to overlap the one above;
+  // a bent leader joins the layer to its note
+  notes.sort((p, q) => p.y - q.y);
+  let yFree = -Infinity;
+  for (const nt of notes) {
+    const yt = Math.max(nt.y, yFree + 9);
+    yFree = yt + 13 * (nt.lines.length - 1) + 4;
+    out.push(`<polyline points="${x1},${nt.y.toFixed(1)} ${xn + 2},${nt.y.toFixed(1)} ${xn + 8},${yt.toFixed(1)}" fill="none" stroke="#c92a2a" stroke-width="0.8"/><text x="${xn + 11}" y="${(yt + 4).toFixed(1)}" font-size="11" fill="#c92a2a">${nt.lines.map((t, k) => `<tspan x="${xn + 11}" dy="${k ? 13 : 0}">${subSVG(t)}</tspan>`).join("")}</text>`);
   }
   // exit-medium surface outline (shows a step when the stack is thinner outside)
   // aperture edges and diameter
@@ -611,7 +698,7 @@ function apXsSVG(xs, D, opts = {}) {
   return `<svg xmlns="http://www.w3.org/2000/svg" ${size} viewBox="0 0 ${W} ${H}" font-family="Inter, Segoe UI, Arial, sans-serif">
 <defs><pattern id="xsox" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#868e96"/><line x1="0" y1="0" x2="0" y2="6" stroke="#495057" stroke-width="2"/></pattern>
 <pattern id="xsblk" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="10" height="5" fill="#dee2e6"/><rect y="5" width="10" height="5" fill="#f1f3f5"/></pattern>
-<marker id="xsarr" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#2b8a3e"/></marker></defs>
+<marker id="xsarr" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#2b8a3e"/></marker><marker id="xsarrk" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#212529"/></marker></defs>
 <rect width="100%" height="100%" fill="#fff"/><text x="8" y="16" font-size="13" fill="#212529">${esc(title)}</text>
 ${out.join("\n")}</svg>`;
 }
@@ -624,9 +711,10 @@ function apXSec() {
   host.style.display = "";
   const showF = !!apEl("ap-xs-field")?.checked, field = showF && S.analysis && S.analysis.field;
   const w = Math.max(320, (host.clientWidth || host.parentElement.clientWidth || 760) - 4);
-  AP.xsSVG = apXsSVG(xs, +a.diameter_um, { width: w, field });                // for export: fixed size
+  const m = a.mesa, mesa = m && m.enabled && +m.diameter_um > 0 && +m.etch_depth_um > 0 ? m : null;
+  AP.xsSVG = apXsSVG(xs, +a.diameter_um, { width: w, field, mesa });                // for export: fixed size
   const fig = host.querySelector(".ap-xs-fig");
-  if (fig) fig.innerHTML = apXsSVG(xs, +a.diameter_um, { width: w, field, fit: true });
+  if (fig) fig.innerHTML = apXsSVG(xs, +a.diameter_um, { width: w, field, mesa, fit: true });
 }
 function apXsExport(fmtx) {
   if (!AP.xsSVG) return;

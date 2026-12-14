@@ -354,6 +354,21 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
       await p.fill(ti, ""); await p.press(ti, "Enter"); await idle(p, 600);
       ok(await p.evaluate(() => !AP.res.taper && apLeaves().filter((x) => x.L.aperture).every((x) => !x.L.aperture.taper)), "aperture", "blank taper did not restore the abrupt aperture");
     }
+    {
+      // mesa sidewall: a third region, the power at the wall per mode, the wall drawn; a BCB-like fill; off again
+      await p.check("#ap-mesa-on"); await p.fill("#ap-mesa-d", "8"); await p.press("#ap-mesa-d", "Enter"); await idle(p, 400);
+      await p.fill("#ap-mesa-dep", "4"); await p.press("#ap-mesa-dep", "Enter"); await idle(p, 800);
+      const m = await p.evaluate(() => ({ e: AP.err, d: AP.res && AP.res.mesa && AP.res.mesa.d_eps, pw: AP.res && AP.res.modes[0] && AP.res.modes[0].p_wall,
+        th: [...document.querySelectorAll("#ap-out th")].some((x) => /beyond the wall/.test(x.textContent)), sec: /Mesa sidewall/.test(document.getElementById("ap-out").textContent),
+        wall: [...document.querySelectorAll("#ap-xsec svg polyline title")].some((x) => /mesa wall/.test(x.textContent)), dm: /Dmesa = 8/.test(document.querySelector("#ap-xsec svg").textContent.replace(/\s/g, "").replace("Dmesa", "Dmesa ").replace(/ /g, "")) || /mesa/.test(document.querySelector("#ap-xsec svg").textContent) }));
+      ok(!m.e && m.d < 0 && m.pw > 0 && m.th && m.sec && m.wall && m.dm, "aperture", `mesa: ${JSON.stringify(m)}`);
+      await p.selectOption('#ap-mesa-fill select[data-k="fill.material"]', "__fixed"); await idle(p, 800);
+      const b = await p.evaluate(() => ({ e: AP.err, n: S.design.aperture.mesa.fill.n_real, d: AP.res && AP.res.mesa && AP.res.mesa.d_eps }));
+      ok(!b.e && b.n === 1.54 && b.d > m.d && b.d < 0, "aperture", `mesa fill n = 1.54: ${JSON.stringify(b)}`);
+      await checkArea(p, "aperture (mesa)", "#tab-aperture", "ap_mesa");
+      await p.uncheck("#ap-mesa-on"); await idle(p, 600);
+      ok(await p.evaluate(() => !AP.res.mesa && !AP.err && S.design.aperture.mesa && S.design.aperture.mesa.enabled === false && S.design.aperture.mesa.diameter_um === 8), "aperture", "mesa off did not restore the open cladding (or lost the mesa settings)");
+    }
     ok(await p.evaluate(() => { const h = document.getElementById("ap-xsec"), svg = h && h.querySelector("svg"); return h.style.display !== "none" && svg && svg.querySelectorAll('polygon[stroke="#c92a2a"]').length >= 2 && /D = /.test(svg.textContent) && svg.querySelector("pattern#xsox"); }), "aperture", "cross-section missing, or no outlined aperture layer / diameter label");
     {
       // outside thickness: 0 is allowed (layer absent outside), and "same as inside" restores the default

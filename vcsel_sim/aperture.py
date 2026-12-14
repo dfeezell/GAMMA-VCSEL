@@ -7,7 +7,9 @@ waveguide whose modes are the LP modes of a step-index cylinder.
 
 Structure.aperture = {"enabled": bool, "diameter_um": float,
                       "dispersion": "dispersive" (default) | "hadley",
-                      "clad_well_alpha": float (cm^-1, absorption of the unpumped wells outside the aperture; 0)}
+                      "clad_well_alpha": float (cm^-1, absorption of the unpumped wells outside the aperture; 0),
+                      "mesa": {"enabled": bool, "diameter_um": float, "etch_depth_um": float,
+                               "fill": material spec (default Air)}}                    # optional, see mesa_of
 Layer.aperture     = {"kind": "oxide" | "air_gap" | "tj_etched" | "tj_regrown" | "dielectric" | "custom",
                       "core": "keep"|"remove"|"replace", "clad": "keep"|"remove"|"replace",
                       "core_material": {...}, "clad_material": {...},      # used where "replace"
@@ -39,6 +41,13 @@ Physics (references are cited in the Help tab and the manual):
       Gamma_w Im w_core(g) + (1 - Gamma_w) Im w_clad = 0,   Gamma_w = N_c P_c / (N_c P_c + N_cl P_cl),
   with gain only in the core wells and the cladding wells unpumped (transparent unless clad_well_alpha is set).
   Not included yet (Stage B): diffraction / scattering loss at the aperture edge, which raises every threshold.
+* Mesa (optional): the pillar is etched from the top surface down to etch_depth_um at r = D_mesa / 2 and the
+  etched part is filled (air, a polymer or a dielectric). Outside the mesa the local stack has no cavity of its
+  own, so it is treated as a perturbation of the cladding stack just inside the wall (first-order effective
+  index, the standard treatment of etched-pillar VCSELs): nu_mesa(lambda) = nu_clad(lambda) + <eps_fill - eps>,
+  the average taken with the cladding stack's |E|^2 over the etched-off part. Three (or, with a taper, more)
+  lateral regions are then solved together by the finite-volume radial solver; reported per mode: the power
+  beyond the wall and |E|^2 at the wall (what sidewall roughness scatters).
 """
 from __future__ import annotations
 
@@ -165,6 +174,69 @@ def aperture_layers(s: Structure):
                 res.append((prefix + it.name, it))
     walk(s.stack, "")
     return res
+
+
+# ---------------------------------------------------------------------------------------- mesa (pillar) sidewall
+def mesa_of(s: Structure):
+    """(diameter_um, etch_depth_um, fill spec) of the mesa, or None when there is no mesa."""
+    m = (s.aperture or {}).get("mesa") or {}
+    if not m.get("enabled"):
+        return None
+    try:
+        Dm, dep = float(m.get("diameter_um") or 0.0), float(m.get("etch_depth_um") or 0.0)
+    except (TypeError, ValueError):
+        return None
+    if not (Dm > 0 and dep > 0):
+        return None
+    return Dm, dep, (m.get("fill") or {"material": "Air"})
+
+
+def _flat_split(s: Structure, depth_nm: float) -> tuple:
+    """The stack as plain layers top to bottom, with the layer that holds depth_nm (from the top surface) split
+    there. Returns (structure, number of layers above the depth)."""
+    out = s.copy()
+    flat = s.flatten()
+    layers, z, n_above = [], 0.0, 0
+    for f in flat:
+        t = float(f.thickness_nm)
+        parts = [t]
+        if z < depth_nm < z + t and min(depth_nm - z, z + t - depth_nm) > 1e-6:
+            parts = [depth_nm - z, z + t - depth_nm]
+        for k, tp in enumerate(parts):
+            K = copy.deepcopy(f.layer)
+            K.aperture, K.grade = None, None
+            K.thickness, K.thickness_unit = float(tp), "nm"
+            K.roughness_nm = None
+            layers.append(K)
+            if z + 1e-9 < depth_nm:
+                n_above += 1
+            z += tp
+    out.stack = layers
+    out.roughness = {}
+    return out, n_above
+
+
+def mesa_region(clad_s: Structure, depth_nm: float, fill: dict, lam_clad: float) -> dict:
+    """Index step of the etched-off region outside the mesa, relative to the cladding stack just inside the wall:
+    d_eps = sum over the etched layers of W_j (eps_fill - eps_j), with W the cladding stack's normalized |E|^2
+    per layer (the same weights as N). nu_mesa = nu_clad + d_eps. Also: the share of the cladding |E|^2 in the
+    etched part and the layer the etch ends in."""
+    split, n_above = _flat_split(clad_s, depth_nm)
+    total = sum(float(L.thickness) for L in split.stack)
+    m = laser.Model(split)
+    nn, A, B = laser.solve_field(m, lam_clad, 0.0)
+    Lc = len(m.d)
+    I = np.array([float(tmm.layer_intensity_integral(A[j], B[j], nn[j], m.d[j - 1], lam_clad)) for j in range(1, Lc + 1)])
+    W = I / I.sum()
+    eps = np.array([np.real(x[0]) ** 2 - np.imag(x[0]) ** 2 for x in m.indices(lam_clad, 0.0)])[1:Lc + 1]
+    tmpl = split.stack[0]
+    fl = _replaced(tmpl, fill, 1.0)
+    nf = complex(np.atleast_1d(fl.index(np.array([lam_clad]), 0.0))[0])
+    eps_f = nf.real ** 2 - nf.imag ** 2
+    d_eps = float(np.sum(W[:n_above] * (eps_f - eps[:n_above])))
+    stop = split.stack[n_above].name if n_above < len(split.stack) else "(below the stack: into the substrate)"
+    return {"d_eps": d_eps, "eps_fill": float(eps_f), "n_fill": float(nf.real), "etched_share": float(W[:n_above].sum()),
+            "stack_nm": float(total), "ends_in": stop, "through": depth_nm >= total - 1e-6}
 
 
 # ---------------------------------------------------------------------------------------- tapered apertures
@@ -374,6 +446,95 @@ def _graded_modes(a_nm, Lt_nm, rings, lc, lcl, Nc, Ncl, max_modes=12, vectors=Tr
             lam_m = 2 * np.pi / np.sqrt(mu[i])
             phi = (Bm * Y[:, i]) if vectors else None
             found.append((l, m, float(lam_m), r, phi, N, inside))
+    found.sort(key=lambda t: -t[2])
+    return found[:max_modes]
+
+
+def _fv_operator(faces, regions, a_nm, l):
+    """Finite-volume form of the same lateral equation on any radial grid (cell faces 0 = f_0 < ... < f_M,
+    Phi = 0 beyond f_M). regions: [(r0, r1, mass, P)] with mass the coefficient of mu and P that of (2 pi)^2,
+    i.e.  -(1/r)(r Phi')' + l^2 Phi / r^2 + (2 pi)^2 P Phi = mu mass Phi, both area-averaged over each cell.
+    Returns (diag, off, Bm, r, mass, inside, vol) as _graded_operator, plus the cell volumes (r dr)."""
+    f = np.asarray(faces, dtype=float)
+    rm, rp = f[:-1], f[1:]
+    r = 0.5 * (rm + rp)
+    wdt = rp - rm
+    vol = 0.5 * (rp ** 2 - rm ** 2)
+    area = rp ** 2 - rm ** 2
+    mass = np.zeros(len(r))
+    P = np.zeros(len(r))
+    for (r0, r1, Mk, Pk) in regions:
+        lo, hi = np.maximum(rm, r0), np.minimum(rp, r1)
+        frac = np.where(hi > lo, (hi ** 2 - lo ** 2), 0.0) / area
+        mass += frac * Mk
+        P += frac * Pk
+    inside = np.clip((np.minimum(rp, a_nm) ** 2 - np.minimum(rm, a_nm) ** 2) / area, 0.0, 1.0)
+    dc = np.empty(len(r))                     # distances between neighboring cell centers (last: to the wall)
+    dc[:-1] = r[1:] - r[:-1]
+    dc[-1] = wdt[-1]
+    A_d = rp / dc + np.concatenate(([0.0], rm[1:] / dc[:-1])) + l * l * wdt / r + vol * (2 * np.pi) ** 2 * P
+    A_o = -rp[:-1] / dc[:-1]
+    Bm = 1 / np.sqrt(vol * mass)
+    return A_d * Bm ** 2, A_o * Bm[:-1] * Bm[1:], Bm, r, mass, inside, vol
+
+
+def _mesa_modes(a_nm, Lt_nm, rings, lc, lcl, Nc, Ncl, Rm_nm, d_eps, max_modes=12, vectors=True, coarse=1.0):
+    """LP modes with the mesa wall at Rm_nm: core | taper rings | cladding | etched region (nu_clad + d_eps).
+    Non-uniform grid: cells of about h up to the wall (a face exactly on it), then cells that start fine enough to
+    resolve the fast decay in the etched region and grow outward. A mode is bound when it decays in the etched
+    region, so an anti-guiding aperture inside a mesa still has (mesa-guided) modes.
+    Returns [(l, m, lambda, r_nm, Phi, mass, inside, vol)] longest wavelength first."""
+    regions = [(0.0, a_nm, Nc, Nc / lc ** 2)]
+    r_in = a_nm
+    for (r_out, Nk, lk) in rings:
+        regions.append((r_in, r_out, Nk, Nk / lk ** 2))
+        r_in = r_out
+    regions.append((r_in, Rm_nm, Ncl, Ncl / lcl ** 2))
+    m_out = Ncl + d_eps
+    if m_out <= 0.02 * Ncl:
+        raise ValueError("The etched region outside the mesa is too strong a perturbation for the effective-index "
+                         "treatment (its effective permittivity is near zero).")
+    regions.append((Rm_nm, np.inf, m_out, Ncl / lcl ** 2))
+    mu_out = (2 * np.pi) ** 2 * (Ncl / lcl ** 2) / m_out                 # bound modes: mu < mu_out
+    mu_min = min((2 * np.pi) ** 2 * Pk / Mk for (_, _, Mk, Pk) in regions)
+    # resolve the modes down to the shortest local resonance (all aperture-guided modes); the cladding modes that
+    # only the wall holds (shorter still) are resolved too when they are among the longest-wavelength modes
+    mu_ref = min(mu_out, max((2 * np.pi) ** 2 * Pk / Mk for (_, _, Mk, Pk) in regions[:-1]))
+    kmax = np.sqrt(max(max(mu_ref * Mk - (2 * np.pi) ** 2 * Pk for (_, _, Mk, Pk) in regions), 1e-30))
+    h = min(0.08 * coarse / kmax, a_nm / (40.0 / coarse), Rm_nm / (60.0 / coarse))
+    h = max(h, Rm_nm / (1600.0 if coarse == 1.0 else 520.0))
+    n_in = int(np.ceil(Rm_nm / h))
+    faces = list(np.linspace(0.0, Rm_nm, n_in + 1))
+    hh = Rm_nm / n_in
+    # decay in the etched region, for the least bound mode it can hold (mu near mu_min)
+    g2 = (2 * np.pi) ** 2 * (Ncl / lcl ** 2) - mu_min * m_out
+    if g2 > 0:
+        gam = np.sqrt(g2)
+        hf, span = min(hh, 0.1 / gam), max(12.0 / gam, 3 * hh)
+    else:                                       # no evanescent etched region: a long region of ordinary cells
+        hf, span = hh, max(20 * Rm_nm, 20000.0)
+    x, dx = Rm_nm, hf
+    while x < Rm_nm + span:
+        x += dx
+        faces.append(x)
+        dx = min(dx * 1.15, hh)
+    faces = np.array(faces)
+    found = []
+    for l in range(0, 200):
+        d, o, Bm, r, mass, inside, vol = _fv_operator(faces, regions, a_nm, l)
+        C = np.diag(d) + np.diag(o, 1) + np.diag(o, -1)
+        if vectors:
+            mu, Y = np.linalg.eigh(C)
+        else:
+            mu, Y = np.linalg.eigvalsh(C), None
+        sel = np.where((mu < mu_out) & (mu > mu_min * (1 - 1e-12)))[0]
+        if not len(sel):
+            break
+        if len(found) >= max_modes and 2 * np.pi / np.sqrt(mu[sel[0]]) < sorted((f[2] for f in found), reverse=True)[max_modes - 1]:
+            break
+        for m, i in enumerate(sel, 1):
+            phi = (Bm * Y[:, i]) if vectors else None
+            found.append((l, m, float(2 * np.pi / np.sqrt(mu[i])), r, phi, mass, inside, vol))
     found.sort(key=lambda t: -t[2])
     return found[:max_modes]
 
@@ -651,11 +812,32 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
            "modes": [], "warnings": warns}
     if guide == "guiding" and V > 0:
         res["d_single_mode_um"] = float(2 * 2.404825557695773 / (k0 * np.sqrt(d_n2)) * 1e-3)
-    if guide != "guiding":
+    tapered = [(p, L, taper_of(L)) for p, L in marked if taper_of(L)]
+    Lt_um = max([t[0] for _, _, t in tapered], default=0.0)
+    mesa = mesa_of(s)
+    if mesa:
+        Dm, dep_um, fill = mesa
+        Rm_nm = Dm * 1e3 / 2
+        if Rm_nm <= a_nm + Lt_um * 1e3 + 1e-6:
+            raise ValueError(f"The mesa ({Dm:.4g} µm) must be wider than the aperture"
+                             + (f" plus twice the taper ({D + 2 * Lt_um:.4g} µm)" if Lt_um else f" ({D:.4g} µm)") + ".")
+        mr = mesa_region(clad_s, dep_um * 1e3, fill, lcl)
+        res["mesa"] = {"diameter_um": Dm, "etch_depth_um": dep_um, "fill": fill, **mr,
+                       "wall_gap_um": Dm / 2 - D / 2 - Lt_um}
+        if mr["d_eps"] < -0.5:
+            warns.append("The etched region outside the mesa is a strong index step (Δε = "
+                         f"{mr['d_eps']:.3g}): the scalar effective-index result near the wall is approximate; the "
+                         "mode wavelength and the power reaching the wall are the robust outputs.")
+        if mr["through"]:
+            warns.append("The etch depth reaches below the whole stack.")
+    if guide != "guiding" and not mesa:
         res["note"] = ("No bound lateral modes: the aperture is anti-guiding (the core resonates at a shorter "
                        "wavelength than the cladding)." if guide == "anti-guiding" else
                        "The core and cladding resonate at the same wavelength: no lateral index step.")
         return res
+    if guide != "guiding":
+        res["note"] = ("The aperture alone is " + ("anti-guiding" if guide == "anti-guiding" else "not guiding")
+                       + ": the modes shown are confined by the mesa sidewall.")
 
     # 1D threshold of the core (plane wave, gain in the core wells only)
     th = None
@@ -667,30 +849,34 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
             warns.append(f"Core threshold not found: {e}")
     wim_cl = -float(np.imag(1 / lcl0))                            # proportional to Im(omega_clad) (<0 = decay)
     rc, rcl = 1 / res["tau_core_ps"], 1 / res["tau_clad_ps"]      # 1/inf = 0 for a lossless stack
-    tapered = [(p, L, taper_of(L)) for p, L in marked if taper_of(L)]
     for p, L in marked:
         t = (L.aperture or {}).get("taper") or {}
         if float(t.get("length_um") or 0) > 0 and not taper_of(L):
             warns.append(f"The taper of '{p}' is ignored: a taper needs the layer as entered inside the aperture.")
+    rings = _taper_rings(s, D / 2, Lt_um, alpha_w, lc, lcl, disp) if tapered else []
     if tapered:
-        Lt_um = max(t[0] for _, _, t in tapered)
-        rings = _taper_rings(s, D / 2, Lt_um, alpha_w, lc, lcl, disp)
         res["taper"] = {"length_um": Lt_um, "layers": [{"path": p, "length_um": t[0], "profile": t[1]} for p, L, t in tapered],
                         "r_um": [0.5 * (g["r0_nm"] + g["r1_nm"]) * 1e-3 for g in rings],
                         "lambda": [g["lam"] for g in rings], "N": [g["N"] for g in rings],
                         "dn_eff": [float(n_core - np.sqrt(max(n_core ** 2 + g["N"] * (1 - lc ** 2 / g["lam"] ** 2), 0.0)))
                                    for g in rings]}
+    if tapered or mesa:
         r_max = max(D, D / 2 + Lt_um + 3.0)
-        gm = _graded_modes(a_nm, Lt_um * 1e3, [(g["r1_nm"], g["N"], g["lam"]) for g in rings], lc, lcl, Nc, Ncl,
-                           max_modes=max_modes)
+        rg = [(g["r1_nm"], g["N"], g["lam"]) for g in rings]
+        if mesa:
+            r_max = max(r_max, 1.06 * Dm / 2 + 0.5)
+            gm = _mesa_modes(a_nm, Lt_um * 1e3, rg, lc, lcl, Nc, Ncl, Rm_nm, mr["d_eps"], max_modes=max_modes)
+        else:
+            gm = [g + (g[3] * (g[3][1] - g[3][0]),) for g in _graded_modes(a_nm, Lt_um * 1e3, rg, lc, lcl, Nc, Ncl,
+                                                                         max_modes=max_modes)]
         edges = np.array([g["r1_nm"] for g in rings])
         wim_reg = np.array([-float(np.imag(1 / lc0))] + [g["wim"] for g in rings] + [wim_cl])
         rate_reg = np.array([rc] + [1 / g["tau_ps"] for g in rings] + [rcl])
-        for (l, m, lam_m, r, phi, N, inside) in gm:
+        for (l, m, lam_m, r, phi, N, inside, vol) in gm:
             # cells are split at r = a by area fraction (inside); the outside part of each cell is assigned to
             # the taper ring (or the far cladding) that holds its outer half
             reg = 1 + np.searchsorted(edges, np.maximum(r, a_nm + 1e-9), side="right")
-            w2 = phi ** 2 * r                                       # power per cell (uniform grid)
+            w2 = phi ** 2 * vol                                     # power per cell
             win = w2 * inside * Nc
             wout = w2 * np.maximum(N - inside * Nc, 0.0)
             gl = float((w2 * inside).sum() / w2.sum())
@@ -703,6 +889,9 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
             mode = {"l": l, "m": m, "name": f"LP{l}{m}", "lambda": lam_m, "u": None, "w": None, "b": None,
                     "gamma_lat": gl, "degeneracy": 2 if l == 0 else 4, "r_um": rr, "I": I,
                     "gamma_w": gw, "tau_ps": float(1 / rate) if rate > 0 else float("inf")}
+            if mesa:
+                mode["p_wall"] = float(w2[r > Rm_nm].sum() / w2.sum())          # power beyond the sidewall
+                mode["I_wall"] = float(np.interp(Rm_nm, r, phi ** 2) / np.max(phi ** 2))   # |E|^2 at the wall / peak
             if th is not None:
                 mode["gth"] = _mode_threshold(mc, th, gw, wim_out)
             res["modes"].append(mode)
@@ -741,7 +930,15 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
         names = list(curve_names or []) or [m["name"] for m in res["modes"][:8]] or ["LP01"]
         curves = {n: [] for n in names}
         for Dk in diameters:
-            if tapered:                  # the taper keeps its length; its rings move out with the aperture edge
+            if mesa and float(Dk) * 1e3 / 2 + Lt_um * 1e3 >= Rm_nm - 1e-6:
+                got = {}
+            elif mesa:
+                ak = float(Dk) * 1e3 / 2
+                rk = [(g["r1_nm"] - a_nm + ak, g["N"], g["lam"]) for g in rings]
+                got = {f"LP{l}{m}": lm for (l, m, lm, *_) in _mesa_modes(ak, Lt_um * 1e3, rk, lc, lcl, Nc, Ncl, Rm_nm,
+                                                                       mr["d_eps"], len(names) + 4, vectors=False,
+                                                                       coarse=3.0)}
+            elif tapered:                  # the taper keeps its length; its rings move out with the aperture edge
                 ak = float(Dk) * 1e3 / 2
                 rk = [(g["r1_nm"] - a_nm + ak, g["N"], g["lam"]) for g in rings]
                 got = {f"LP{l}{m}": lm for (l, m, lm, *_) in _graded_modes(ak, Lt_um * 1e3, rk, lc, lcl, Nc, Ncl,
@@ -758,6 +955,8 @@ def _mode_threshold(mc, th, gw, wim_cl):
     """Gain g in the core wells at which Gamma_w Im w_core(g) + (1 - Gamma_w) Im w_clad = 0 (secant)."""
     if gw >= 1 - 1e-15:
         return float(th.gain)
+    if gw < 0.05:          # a mode almost entirely outside the aperture (e.g. held only by a mesa wall): the
+        return float("inf")  # pumped core cannot bring it to threshold within any useful gain
 
     def f(g, start):
         m = laser._mode_at_gain(mc, start, g)
@@ -774,6 +973,8 @@ def _mode_threshold(mc, th, gw, wim_cl):
         g0, f0 = g1, f1
         g1 = g2
         f1, m1 = f(g1, m1)
+        if not np.isfinite(g1) or g1 > 50 * float(th.gain) + 1e5:
+            return float("inf")
         if abs(g1 - g0) < 1e-10 * max(abs(g1), 1.0):
             break
     return float(g1)
