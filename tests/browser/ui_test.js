@@ -345,7 +345,16 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
       ok(r.modes[0].name === "LP01" && r.dlambda > 0 && r.V > 0 && r.vs_diameter, "aperture", "oxide: missing LP01 / V / curves");
     }
     await checkArea(p, "aperture (oxide)", "#tab-aperture", "ap_oxide");
-    ok(await p.evaluate(() => { const h = document.getElementById("ap-xsec"), svg = h && h.querySelector("svg"); return h.style.display !== "none" && svg && svg.querySelectorAll('rect[stroke="#c92a2a"]').length >= 2 && /D = /.test(svg.textContent) && svg.querySelector("pattern#xsox"); }), "aperture", "cross-section missing, or no outlined aperture layer / diameter label");
+    {
+      // tapered oxide: graded modes, the taper drawn as a wedge, and blank taper = abrupt again
+      const ti = '#ap-layers input[data-k="taper.length_um"]';
+      await p.fill(ti, "1.5"); await p.press(ti, "Enter"); await idle(p, 600);
+      const t = await p.evaluate(() => ({ e: AP.err, t: AP.res && AP.res.taper && AP.res.taper.length_um, n: AP.res && AP.res.modes.length, g: AP.res && AP.res.modes[0] && AP.res.modes[0].u, w: !!document.querySelector("#ap-xsec svg polygon title") && [...document.querySelectorAll("#ap-xsec svg polygon title")].some((x) => /taper/.test(x.textContent)), vd: !!(AP.res && AP.res.vs_diameter) }));
+      ok(!t.e && t.t === 1.5 && t.n >= 1 && t.g == null && t.w && t.vd, "aperture", `taper: ${JSON.stringify(t)}`);
+      await p.fill(ti, ""); await p.press(ti, "Enter"); await idle(p, 600);
+      ok(await p.evaluate(() => !AP.res.taper && apLeaves().filter((x) => x.L.aperture).every((x) => !x.L.aperture.taper)), "aperture", "blank taper did not restore the abrupt aperture");
+    }
+    ok(await p.evaluate(() => { const h = document.getElementById("ap-xsec"), svg = h && h.querySelector("svg"); return h.style.display !== "none" && svg && svg.querySelectorAll('polygon[stroke="#c92a2a"]').length >= 2 && /D = /.test(svg.textContent) && svg.querySelector("pattern#xsox"); }), "aperture", "cross-section missing, or no outlined aperture layer / diameter label");
     {
       // outside thickness: 0 is allowed (layer absent outside), and "same as inside" restores the default
       const thk = '#ap-layers input[data-k="clad_thickness_nm"]';

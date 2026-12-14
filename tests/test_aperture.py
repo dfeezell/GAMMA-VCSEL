@@ -274,3 +274,32 @@ def test_cross_section_rows_follow_the_stack_and_the_rule():
         if r.src.aperture:
             r.src.aperture = {"kind": "tj_etched"}
     assert all(r["ap"]["t_clad"] == 0 for r in aperture.cross_section(s)["rows"] if "ap" in r)
+
+
+def test_taper_to_zero_matches_the_step_and_a_taper_weakens_guiding():
+    s = _850_with_oxide()
+    s.aperture["diameter_um"] = 6.0
+    r0 = aperture.analyze(s)
+    for f in s.flatten():
+        if f.src.aperture:
+            f.src.aperture["taper"] = {"length_um": 1e-5, "profile": "linear"}
+    r1 = aperture.analyze(s)
+    assert "taper" in r1 and len(r1["modes"]) == len(r0["modes"])
+    for a, b in zip(r0["modes"], r1["modes"]):          # graded solver vs exact step: well below 0.1 pm
+        assert a["name"] == b["name"] and abs(a["lambda"] - b["lambda"]) < 1e-4
+        assert b["gamma_lat"] == pytest.approx(a["gamma_lat"], abs=2e-3)
+        assert b["gth"] == pytest.approx(a["gth"], rel=2e-3)
+    for f in s.flatten():
+        if f.src.aperture:
+            f.src.aperture["taper"] = {"length_um": 2.0, "profile": "linear"}
+    r2 = aperture.analyze(s)
+    # the index step builds up over 2 µm outside the tip: weaker confinement, modes closer to lambda_core
+    assert r2["modes"][0]["lambda"] > r0["modes"][0]["lambda"]
+    assert len(r2["modes"]) <= len(r0["modes"]) or r2["modes"][1]["lambda"] > r0["modes"][1]["lambda"]
+    assert all(0 < d < r2["dn_eff"] for d in r2["taper"]["dn_eff"][:-1])
+    assert r2["taper"]["dn_eff"] == sorted(r2["taper"]["dn_eff"])
+    for f in s.flatten():
+        if f.src.aperture:
+            f.src.aperture["taper"]["profile"] = "parabolic"
+    r3 = aperture.analyze(s)        # rounded tip: more of the step near the tip than the wedge
+    assert r3["taper"]["dn_eff"][0] > r2["taper"]["dn_eff"][0]

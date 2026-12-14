@@ -11,7 +11,8 @@ Structure.aperture = {"enabled": bool, "diameter_um": float,
 Layer.aperture     = {"kind": "oxide" | "air_gap" | "tj_etched" | "tj_regrown" | "dielectric" | "custom",
                       "core": "keep"|"remove"|"replace", "clad": "keep"|"remove"|"replace",
                       "core_material": {...}, "clad_material": {...},      # used where "replace"
-                      "clad_thickness_nm": float | None}                   # e.g. oxide shrinkage; None = same
+                      "clad_thickness_nm": float | None,                   # e.g. oxide shrinkage; None = same
+                      "taper": {"length_um": float, "profile": "linear" | "parabolic"}}   # optional, see taper_of
 A material spec is {"material", "x", "y"} (database model) or {"index_mode": "fixed", "n_real", "n_imag"}.
 
 Physics (references are cited in the Help tab and the manual):
@@ -255,7 +256,16 @@ def local_structure(s: Structure, g_of) -> Structure:
 
 def _taper_rings(s: Structure, a_um, Lt_um, alpha_w, lc, lcl, disp):
     """Local 1D solves across the taper: TAPER_SAMPLES rings between r = a and a + Lt, each solved at its
-    midpoint radius. Returns [{r0_nm, r1_nm, lam, N, wim, tau_ps}]."""
+    midpoint radius. Returns [{r0_nm, r1_nm, lam, N, wim, tau_ps}]. The local stacks depend only on the distance
+    from the tip, not on the diameter, so the solves are cached (the mode-versus-diameter call reuses them)."""
+    import json as _json
+    d = s.to_dict()
+    d.pop("aperture", None)
+    key = (_json.dumps(d, sort_keys=True, default=str), round(Lt_um, 12), alpha_w, disp, round(lc, 9))
+    hit = _RING_CACHE.get(key)
+    if hit is not None:
+        return [dict(g, r0_nm=g["r0_nm"] - g["a_nm"] + a_um * 1e3, r1_nm=g["r1_nm"] - g["a_nm"] + a_um * 1e3,
+                     a_nm=a_um * 1e3) for g in hit]
     out = []
     for k in range(TAPER_SAMPLES):
         r0 = a_um + Lt_um * k / TAPER_SAMPLES
@@ -276,12 +286,18 @@ def _taper_rings(s: Structure, a_um, Lt_um, alpha_w, lc, lcl, disp):
         if not np.isfinite(lk.real):
             raise ValueError(f"Could not find the resonance of the local stack in the taper at r = {rm:.3g} µm.")
         wk = _weights(mk, lk.real)
-        out.append({"r0_nm": r0 * 1e3, "r1_nm": r1 * 1e3, "lam": float(lk.real), "lamc": lk,
+        out.append({"r0_nm": r0 * 1e3, "r1_nm": r1 * 1e3, "a_nm": a_um * 1e3, "lam": float(lk.real), "lamc": lk,
                     "N": wk["nng"] if disp != "hadley" else wk["n2"], "wim": -float(np.imag(1 / lk)),
                     "tau_ps": _tau_ps(lk)})
     for g in out:
         g.pop("lamc")
+    if len(_RING_CACHE) > 8:
+        _RING_CACHE.clear()
+    _RING_CACHE[key] = [dict(g) for g in out]
     return out
+
+
+_RING_CACHE: dict = {}
 
 
 def _graded_operator(a_nm, rings, lc, lcl, Nc, Ncl, l, h, M):
@@ -310,32 +326,36 @@ def _graded_operator(a_nm, rings, lc, lcl, Nc, Ncl, l, h, M):
         f = np.where(hi > lo, (hi ** 2 - lo ** 2), 0.0) / area
         N += f * Nk
         P += f * Nk / lk ** 2
-    inside = r < a_nm
+    inside = np.clip((np.minimum(rp, a_nm) ** 2 - np.minimum(rm, a_nm) ** 2) / area, 0.0, 1.0)   # area fraction r < a
     A_d = (rp + rm) / h ** 2 + l * l / r + r * (2 * np.pi) ** 2 * P
     A_o = -rp[:-1] / h ** 2
     Bm = 1 / np.sqrt(r * N)
     return A_d * Bm ** 2, A_o * Bm[:-1] * Bm[1:], Bm, r, N, inside
 
 
-def _graded_grid(a_nm, Lt_nm, lc, lcl, Nc, Ncl, cap=1600):
+def _graded_grid(a_nm, Lt_nm, lc, lcl, Nc, Ncl, cap=1600, coarse=1.0):
     """Uniform grid (h, M). The domain reaches 10 decay lengths beyond the taper for the most weakly bound mode of
     the abrupt step with the same core and cladding (w from the exact step solver), so even a mode near cutoff
     is not squeezed by the outer boundary; the cells resolve the fastest lateral oscillation in the core."""
     k0 = 2 * np.pi / lcl
     kmax = k0 * np.sqrt(max(Nc * (1 - lcl ** 2 / lc ** 2), 1e-30))      # largest lateral wavenumber in the core
-    step = _lp_modes_region(a_nm, lc, lcl, Nc, Ncl, 16)
+    # LP01 is the least confined mode only when it is the only one; higher modes near their cutoff are the
+    # least confined otherwise, so all bound step modes are looked at (only LP_0m for the coarse curve grids)
+    step = _lp_modes_region(a_nm, lc, lcl, Nc, Ncl, 16, l_max=199 if coarse == 1.0 else 0)
     w_min = min([t[4] for t in step if t[4] > 0], default=0.0)
     gam = (2 * np.pi / lc) * np.sqrt(max(Ncl * (lc ** 2 / lcl ** 2 - 1), 1e-30))   # decay, well-bound mode
     dec = max(8.0 / gam, (10.0 * a_nm / w_min) if w_min > 0 else 0.0, 1500.0)
     R = a_nm + Lt_nm + min(dec, 40 * (a_nm + Lt_nm) + 20000.0)
-    h = min(0.08 / kmax, a_nm / 40.0)
+    h = min(0.08 * coarse / kmax, a_nm / (40.0 / coarse))
     M = int(min(max(np.ceil(R / h), 240), cap))
     return R / M, M
 
 
 def _graded_modes(a_nm, Lt_nm, rings, lc, lcl, Nc, Ncl, max_modes=12, vectors=True):
     """LP modes of the graded profile: [(l, m, lambda, r_nm, Phi, N, inside)] longest wavelength first."""
-    h, M = _graded_grid(a_nm, Lt_nm, lc, lcl, Nc, Ncl, cap=1600 if vectors else 1000)
+    # the mode-versus-diameter curves (vectors=False) use a grid 3x coarser: about 1 pm in lambda, far below
+    # the line width of those plots, at a tenth of the cost
+    h, M = _graded_grid(a_nm, Lt_nm, lc, lcl, Nc, Ncl, cap=1600 if vectors else 520, coarse=1.0 if vectors else 3.0)
     mu_lo, mu_hi = (2 * np.pi / lc) ** 2, (2 * np.pi / lcl) ** 2
     found = []
     for l in range(0, 200):
@@ -450,14 +470,14 @@ def lp_modes_V(V, lmax=60):
     return out
 
 
-def _lp_modes_region(a_nm, lc, lcl, Nc, Ncl, max_modes=40):
+def _lp_modes_region(a_nm, lc, lcl, Nc, Ncl, max_modes=40, l_max=199):
     """Exact LP mode wavelengths with nu_i(lambda): [(l, m, lambda, u, w)], sorted by wavelength (longest first)."""
     modes = []
     # lambda = lc - (lc - lcl) s^2 maps s in (0, 1) to u from 0 to about V, nearly linearly; consecutive roots of
     # one l are ~pi apart in u, so 30 grid points per unit of V brackets every root with a wide margin
     V0 = float(_uw(lcl, a_nm, lc, lcl, Nc, Ncl)[0])
     npts = 600 + int(30 * V0)
-    for l in range(0, 200):
+    for l in range(0, l_max + 1):
         s = np.linspace(1e-3, 1 - 1e-9, npts)
         lam = lc - (lc - lcl) * s ** 2
         u, w = _uw(lam, a_nm, lc, lcl, Nc, Ncl)
@@ -550,6 +570,9 @@ def cross_section(s: Structure) -> dict:
                        "core_material": cm, "clad_material": km,
                        "t_clad": (0.0 if clad == "remove" else (tcl if tcl is not None else f.thickness_nm)),
                        "t_core": (0.0 if core == "remove" else f.thickness_nm)}
+            tp = taper_of(src)
+            if tp:
+                r["ap"]["taper"] = {"length_um": tp[0], "profile": tp[1]}
         rows.append(r)
         z += f.thickness_nm
     del lam
@@ -664,14 +687,16 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
         wim_reg = np.array([-float(np.imag(1 / lc0))] + [g["wim"] for g in rings] + [wim_cl])
         rate_reg = np.array([rc] + [1 / g["tau_ps"] for g in rings] + [rcl])
         for (l, m, lam_m, r, phi, N, inside) in gm:
-            reg = np.where(inside, 0, 1 + np.searchsorted(edges, r, side="right"))
+            # cells are split at r = a by area fraction (inside); the outside part of each cell is assigned to
+            # the taper ring (or the far cladding) that holds its outer half
+            reg = 1 + np.searchsorted(edges, np.maximum(r, a_nm + 1e-9), side="right")
             w2 = phi ** 2 * r                                       # power per cell (uniform grid)
-            wn = N * w2
-            gl = float(w2[inside].sum() / w2.sum())
-            gw = float(wn[inside].sum() / wn.sum())
-            out = ~inside
-            wim_out = float((wn[out] * wim_reg[reg[out]]).sum() / wn[out].sum()) if wn[out].sum() > 0 else wim_cl
-            rate = float((wn * rate_reg[reg]).sum() / wn.sum())
+            win = w2 * inside * Nc
+            wout = w2 * np.maximum(N - inside * Nc, 0.0)
+            gl = float((w2 * inside).sum() / w2.sum())
+            gw = float(win.sum() / (win.sum() + wout.sum()))
+            wim_out = float((wout * wim_reg[reg]).sum() / wout.sum()) if wout.sum() > 0 else wim_cl
+            rate = float((win.sum() * rate_reg[0] + (wout * rate_reg[reg]).sum()) / (win.sum() + wout.sum()))
             rr = np.linspace(0, r_max, 241)
             I = np.interp(rr * 1e3, r, phi ** 2, right=0.0)
             I = I / I.max()
