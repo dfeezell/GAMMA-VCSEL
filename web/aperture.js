@@ -119,7 +119,9 @@ function apLayersUI() {
       : k === "tj_regrown" ? `<span title="The material grown over the etched tunnel junction (InP by default)">${apMatSelect(cladSpec, "clad_material")}</span>`
       : clad === "remove" ? "absent" : "as entered";
     const thk = clad === "remove" || k === "air_gap" ? "" : `<div class="ap-thk" title="Thickness of this layer outside the aperture, if it differs from the layer as entered (e.g. oxide shrinkage: about 7% for Al0.98Ga0.02As and 12–13% for AlAs, Choquette et al. 1997). Blank = same as entered.">thickness <input type="number" step="any" min="0" data-k="clad_thickness_nm" value="${a.clad_thickness_nm ?? ""}" placeholder="same"> nm${a.clad_thickness_nm != null ? ` <button class="btn sm" data-act="same" title="Back to the thickness as entered">same as inside</button>` : ""}</div>`;
-    h += `<tr data-id="${L._id}"><td class="ap-path">${subHTML(path)}</td><td><select data-k="kind" title="${esc((AP_KINDS.find((x) => x[0] === k) || AP_KINDS[5])[2])}">${AP_KINDS.map(([v, t, tip]) => `<option value="${v}" title="${esc(tip)}" ${v === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></td>`
+    const tp = a.taper || {}, tl = +tp.length_um > 0 ? tp.length_um : "";
+    const taper = core !== "keep" ? "" : `<div class="ap-thk" title="Tapered aperture: the layer changes gradually from as entered (at the tip, r = D/2, the measured aperture edge) to its full outside form at r = D/2 + taper length. Linear: a wedge. Parabolic: a rounded tip (thickness grows as the square root of the distance from the tip). Blank = abrupt.">taper <input type="number" step="any" min="0" data-k="taper.length_um" value="${tl}" placeholder="none" style="width:58px"> µm${tl !== "" ? ` <select data-k="taper.profile"><option value="linear" ${tp.profile !== "parabolic" ? "selected" : ""}>linear</option><option value="parabolic" ${tp.profile === "parabolic" ? "selected" : ""}>parabolic</option></select>` : ""}</div>`;
+    h += `<tr data-id="${L._id}"><td class="ap-path">${subHTML(path)}</td><td><select data-k="kind" title="${esc((AP_KINDS.find((x) => x[0] === k) || AP_KINDS[5])[2])}">${AP_KINDS.map(([v, t, tip]) => `<option value="${v}" title="${esc(tip)}" ${v === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>${taper}</td>`
       + `<td>${coreCell}</td><td>${cladCell}${thk}</td><td><button class="btn sm" data-act="rm" title="Remove this layer from the aperture">✕</button></td></tr>`;
   }
   apEl("ap-layers").innerHTML = h + "</tbody></table>";
@@ -134,7 +136,9 @@ function apLayersUI() {
 
 function apEdit(L, key, val) {
   const a = L.aperture;
-  if (key === "kind") { L.aperture = { kind: val }; if (a.clad_thickness_nm != null) L.aperture.clad_thickness_nm = a.clad_thickness_nm; return; }
+  if (key === "kind") { L.aperture = { kind: val }; if (a.clad_thickness_nm != null) L.aperture.clad_thickness_nm = a.clad_thickness_nm; if (a.taper) L.aperture.taper = a.taper; return; }
+  if (key === "taper.length_um") { const v = Number(val); if (val === "" || !(v > 0)) delete a.taper; else a.taper = Object.assign({ profile: "linear" }, a.taper, { length_um: v }); return; }
+  if (key === "taper.profile") { a.taper = Object.assign({}, a.taper, { profile: val }); return; }
   if (key === "core" || key === "clad") {
     a[key] = val;
     if (val === "replace" && !a[key + "_material"]) a[key + "_material"] = { material: "Air", x: 0, y: 0 };
@@ -205,6 +209,7 @@ function apRender() {
   h += one("Effective index n<sub>eff,core</sub> / n<sub>eff,clad</sub>", `${f(r.n_core, 6)} / ${f(r.n_clad, 6)}`, "", r.dispersion === "hadley" ? "n<sub>eff,core</sub>² − n<sub>eff,clad</sub>² = 2⟨n²⟩Δλ/λ (Hadley)" : "n<sub>eff,core</sub>² − n<sub>eff,clad</sub>² = ν<sub>core</sub> − ν<sub>clad</sub>, ν<sub>i</sub> = ⟨n n<sub>g</sub>⟩<sub>i</sub>(1 − λ²/λ<sub>i</sub>²) (effective frequency)");
   h += one("Δn<sub>eff</sub> = n<sub>eff,core</sub> − n<sub>eff,clad</sub>", f(r.dn_eff, 5), "", `Δn<sub>eff</sub>/n<sub>eff</sub> = ${f(r.dn_rel, 4)}; Hadley's n̄Δλ/λ = ${f(r.dn_hadley, 4)} for comparison`);
   if (r.guiding === "guiding") {
+    if (r.taper) h += one("Taper", `${f(r.taper.length_um, 4)} µm, ${r.taper.layers.map((x) => x.profile).join(" / ")}`, "", `the index step builds up over ${r.taper.r_um.length} rings between r = D/2 and D/2 + taper length, each a local 1D solve; the modes below are those of this graded profile (finite-volume radial solver), while V and the single-mode limit below are for the abrupt step`);
     h += one("Normalized frequency V", f(r.V, 5), "", "k<sub>0</sub> a √(n<sub>eff,core</sub>² − n<sub>eff,clad</sub>²), a = D/2; single-mode for V &lt; 2.405");
     h += one("Single-mode diameter limit", f(r.d_single_mode_um, 4), "µm", "D at which V = 2.405 (LP<sub>11</sub> cutoff)");
     if (r.gth_core != null) h += one("Threshold gain of the core stack (1D)", f(r.gth_core, 5), "cm<sup>−1</sup>", "plane-wave threshold of the core stack (the Results tab value when the core is the design as entered)");
@@ -213,7 +218,7 @@ function apRender() {
   if (r.note) h += `<p class="note" style="color:#a61e4d">${r.note}${r.guiding === "anti-guiding" ? " Diffraction / leaky-mode loss of anti-guided apertures comes in Stage B." : ""}</p>`;
   if (r.modes && r.modes.length) {
     h += `<table class="t res-table" style="margin-top:6px"><thead><tr><th>Mode</th><th class="r">λ (nm)</th><th class="r">Δλ from LP<sub>01</sub> (nm)</th><th class="r">Lateral confinement Γ<sub>lat</sub></th><th class="r">Photon lifetime τ<sub>p</sub> (cold, ps)</th><th class="r">Threshold g<sub>th</sub> (cm<sup>−1</sup>)</th><th class="r">u, w</th><th class="r">Degeneracy</th></tr></thead><tbody>`;
-    r.modes.forEach((m, i) => { h += `<tr><td><span style="display:inline-block;width:12px;height:3px;background:${AP_COLORS[i % AP_COLORS.length]};vertical-align:middle;margin-right:6px"></span>LP<sub>${m.l}${m.m}</sub></td><td class="n">${f(m.lambda, 7)}</td><td class="n">${f(m.dlambda_01, 4)}</td><td class="n">${f(m.gamma_lat, 4)}</td><td class="n">${f(m.tau_ps, 4)}</td><td class="n">${f(m.gth, 5)}</td><td class="n">${f(m.u, 4)}, ${f(m.w, 4)}</td><td class="n">${m.degeneracy}</td></tr>`; });
+    r.modes.forEach((m, i) => { h += `<tr><td><span style="display:inline-block;width:12px;height:3px;background:${AP_COLORS[i % AP_COLORS.length]};vertical-align:middle;margin-right:6px"></span>LP<sub>${m.l}${m.m}</sub></td><td class="n">${f(m.lambda, 7)}</td><td class="n">${f(m.dlambda_01, 4)}</td><td class="n">${f(m.gamma_lat, 4)}</td><td class="n">${f(m.tau_ps, 4)}</td><td class="n">${f(m.gth, 5)}</td><td class="n">${m.u == null ? "graded" : `${f(m.u, 4)}, ${f(m.w, 4)}`}</td><td class="n">${m.degeneracy}</td></tr>`; });
     h += `</tbody></table><p class="note">Per-mode lifetime and threshold: the mode's decay rate is the field-weighted mean of the core and cladding rates, 1/τ<sub>p</sub> = Γ<sub>w</sub>/τ<sub>core</sub> + (1 − Γ<sub>w</sub>)/τ<sub>clad</sub> with Γ<sub>w</sub> = N<sub>core</sub>P<sub>core</sub>/(N<sub>core</sub>P<sub>core</sub> + N<sub>clad</sub>P<sub>clad</sub>) (first-order effective frequency); this is the lifetime of the whole apertured cavity for that mode. Gain is only in the core wells; the wells outside are unpumped. Diffraction and scattering at the aperture edge are not included yet (Stage B), so thresholds are lower bounds and lifetimes upper bounds. Weak-guidance LP modes (Gloge 1971).</p>`;
   }
   out.innerHTML = h;
@@ -326,10 +331,17 @@ function apRadial(r) {
   const tr = r.modes.map((m, i) => ({ x: m.r_um, y: m.I, mode: "lines", name: `LP<sub>${m.l}${m.m}</sub>`, showlegend: true,
     line: { color: AP_COLORS[i % AP_COLORS.length], width: 2 }, hovertemplate: `LP<sub>${m.l}${m.m}</sub><br>r = %{x:.3f} µm<br>|E|² = %{y:.3f}<extra></extra>` }));
   const rmax = r.modes[0].r_um[r.modes[0].r_um.length - 1];
+  // lateral index profile, scaled: 1 inside the aperture, 0 far outside, and the taper's steps in between
+  const T = r.taper, px = [0, a], py = [1, 1];
+  if (T) { T.r_um.forEach((rc, k) => { const w = T.length_um / T.r_um.length, v = 1 - T.dn_eff[k] / r.dn_eff; px.push(rc - w / 2, rc + w / 2); py.push(v, v); }); }
+  const rEnd = a + (T ? T.length_um : 0); px.push(rEnd, rmax); py.push(0, 0);
+  tr.push({ x: px, y: py, mode: "lines", name: "n<sub>eff</sub>(r), scaled", showlegend: true, line: { color: "#868e96", width: 1.5, dash: "dot", shape: "hv" },
+    hovertemplate: "r = %{x:.3f} µm<br>(n<sub>eff</sub>(r) − n<sub>eff,clad</sub>) / Δn<sub>eff</sub> = %{y:.3f}<extra></extra>" });
   Plotly.react(el, tr, { font: PLOT_FONT, margin: { l: 64, r: 20, t: 30, b: 50 }, showlegend: true, legend: apLegend(tr.length, "tr", el), title: { text: "Lateral intensity of each mode (peak = 1)", font: { size: 13 }, x: 0.01, xanchor: "left" },
     xaxis: apAx("Radius r (µm)", { range: [0, rmax] }), yaxis: apAx("|E|² (along φ = 0)", { range: [0, 1.05] }),
     shapes: [{ type: "rect", xref: "x", yref: "paper", x0: 0, x1: a, y0: 0, y1: 1, fillcolor: "rgba(55,178,77,0.08)", line: { width: 0 }, layer: "below" },
-      { type: "line", xref: "x", yref: "paper", x0: a, x1: a, y0: 0, y1: 1, line: { color: "#2b8a3e", width: 1.5, dash: "dash" } }],
+      { type: "line", xref: "x", yref: "paper", x0: a, x1: a, y0: 0, y1: 1, line: { color: "#2b8a3e", width: 1.5, dash: "dash" } }]
+      .concat(T ? [{ type: "rect", xref: "x", yref: "paper", x0: a, x1: a + T.length_um, y0: 0, y1: 1, fillcolor: "rgba(247,103,7,0.08)", line: { width: 0 }, layer: "below" }] : []),
     annotations: [{ xref: "x", yref: "paper", x: a, y: 1, text: "aperture edge", showarrow: false, xanchor: "left", yanchor: "top", font: { size: 11, color: "#2b8a3e" }, xshift: 3 }] }, PLOT_CONFIG);
 }
 
@@ -387,8 +399,9 @@ function apCSV() {
   let s = "# Aperture model (Phase 2 Stage A)\nquantity,value\n";
   for (const k of ["diameter_um", "dispersion", "guiding", "lambda_core", "lambda_clad", "dlambda", "n_core", "n_clad", "dn_eff", "dn_rel", "dn_hadley", "V", "d_single_mode_um",
     "ng_core", "ng_clad", "N_core", "N_clad", "tau_core_ps", "tau_clad_ps", "Q_core", "Q_clad", "gth_core", "clad_well_alpha"]) if (r[k] != null) s += `${k},${r[k]}\n`;
-  s += "\nlayer,kind,core,clad,clad_material,clad_thickness_nm\n";
-  for (const L of r.layers) s += `"${L.path}",${L.kind},${L.rule.core},${L.rule.clad},${L.rule.clad_material ? (L.rule.clad_material.material || "n=" + L.rule.clad_material.n_real) : ""},${L.rule.clad_thickness_nm ?? ""}\n`;
+  if (r.taper) { s += "\ntaper_ring_r_um,lambda_local_nm,N_local,dn_eff_below_core\n"; r.taper.r_um.forEach((x, i) => { s += `${x},${r.taper.lambda[i]},${r.taper.N[i]},${r.taper.dn_eff[i]}\n`; }); }
+  s += "\nlayer,kind,core,clad,clad_material,clad_thickness_nm,taper_um,taper_profile\n";
+  for (const L of r.layers) s += `"${L.path}",${L.kind},${L.rule.core},${L.rule.clad},${L.rule.clad_material ? (L.rule.clad_material.material || "n=" + L.rule.clad_material.n_real) : ""},${L.rule.clad_thickness_nm ?? ""},${((r.taper && r.taper.layers.find((x) => x.path === L.path)) || {}).length_um ?? ""},${((r.taper && r.taper.layers.find((x) => x.path === L.path)) || {}).profile ?? ""}\n`;
   if (r.modes.length) {
     s += "\nmode,lambda_nm,dlambda_from_LP01_nm,gamma_lat,tau_p_cold_ps,gth_cm-1,u,w,degeneracy\n";
     for (const m of r.modes) s += `LP${m.l}${m.m},${m.lambda},${m.dlambda_01},${m.gamma_lat},${m.tau_ps},${m.gth ?? ""},${m.u},${m.w},${m.degeneracy}\n`;
@@ -412,7 +425,7 @@ function apCSV() {
 const AP_XS_NEAR = 5;                                    // layers drawn one by one on each side of an aperture layer
 // rows drawn one by one keep their true relative thicknesses (so the standing wave beside them is not distorted);
 // only layers thinner than AP_XS_MINH pixels are drawn at that height
-const AP_XS_MINH = 14;
+const AP_XS_MINH = 14, AP_XS_TCAP = 240;            // nm: thicker layers near the aperture get a break mark
 function apXsH(t, k) { return t <= 0 ? 0 : Math.max(AP_XS_MINH, t * k); }
 function apXsWrap(t, n) {
   const out = [];
@@ -439,14 +452,20 @@ function apXsMatName(spec) {
 function apXsItems(xs) {
   const rows = xs.rows, n = rows.length, apIdx = rows.map((r, i) => (r.ap ? i : -1)).filter((i) => i >= 0);
   const near = rows.map((r, i) => apIdx.some((j) => Math.abs(i - j) <= AP_XS_NEAR));
-  const tNear = rows.reduce((s, r, i) => s + (near[i] ? r.t : 0), 0);
-  const k = Math.min(3, Math.max(0.15, 560 / Math.max(tNear, 1)));          // px per nm for those rows
+  // px per nm for those rows; a layer thicker than AP_XS_TCAP counts as AP_XS_TCAP and is drawn with a break
+  const tNear = rows.reduce((s, r, i) => s + (near[i] ? Math.min(r.t, AP_XS_TCAP) : 0), 0);
+  const k = Math.min(3, Math.max(0.15, 560 / Math.max(tNear, 1)));
   const items = [];
   for (let i = 0; i < n;) {
     if (near[i]) {
       const r = rows[i], ap = r.ap;
       const hIn = ap ? apXsH(ap.t_core, k) : apXsH(r.t, k), hOut = ap ? (ap.t_clad === r.t ? apXsH(r.t, k) : apXsH(r.t, k) * ap.t_clad / r.t) : apXsH(r.t, k);
-      items.push({ kind: "row", rows: [r], t: r.t, hIn, hOut }); i++; continue;
+      const it = { kind: "row", rows: [r], t: r.t, hIn, hOut };
+      if (r.t > AP_XS_TCAP && hIn === hOut) {            // thick layer: true-scale ends, a break in the middle
+        it.brk = { seg: AP_XS_TCAP * k / 2 - 6, k };
+        it.hIn = it.hOut = AP_XS_TCAP * k;
+      }
+      items.push(it); i++; continue;
     }
     // far away: one block per run of rows with the same top-level group (top-level layers form their own runs)
     const g = rows[i].top_group; let j = i;
@@ -454,7 +473,7 @@ function apXsItems(xs) {
     const run = rows.slice(i, j), t = run.reduce((s, r) => s + r.t, 0);
     let label;
     if (g) label = `${g}${near[i - 1] || near[j] ? " (part)" : ""}`;
-    else label = run.length === 1 ? run[0].name : `${run.length} layers`;
+    else { const nm = [...new Set(run.map((r) => r.name))].join(", "); label = run.length === 1 ? run[0].name : nm.length <= 40 ? nm : `${run.length} layers`; }
     items.push({ kind: "block", rows: run, label, t, hIn: 18, hOut: 18, names: run.length > 1 && !g ? [...new Set(run.map((r) => r.name))].join(", ") : "" });
     i = j;
   }
@@ -482,25 +501,63 @@ function apXsSVG(xs, D, opts = {}) {
   out.push(`<text x="${x0 - 8}" y="${headH + 14}" text-anchor="end" font-size="11" fill="#868e96">${subSVG(xs.top.name)}, exit medium</text>`);
   out.push(rect(x0, x1, yBot, subH, layerColor(xs.substrate), `${xs.substrate.name} (substrate)`));
   out.push(`<text x="${x0 + 6}" y="${yBot + 17}" font-size="11" fill="#212529">${subSVG(xs.substrate.name)}</text>`);
-  for (const it of items) {
+  // positions as functions of r (right half; mirrored): each aperture layer goes from its inside height to its
+  // outside height with its taper fraction g(r) (a step at D/2 without a taper), and every layer above follows
+  const gOf = (ap, rr) => { if (rr <= a) return 0; const t = ap.taper; if (!t) return 1; const u = Math.min(1, (rr - a) / t.length_um); return t.profile === "parabolic" ? Math.sqrt(u) : u; };
+  const Lmax = Math.max(0, ...items.map((it) => (it.kind === "row" && it.rows[0].ap && it.rows[0].ap.taper ? it.rows[0].ap.taper.length_um : 0)));
+  const rs = [0, a, a + 1e-6 * Math.max(a, 1)];
+  if (Lmax > 0) for (let j = 1; j <= 32; j++) rs.push(a + Lmax * Math.pow(j / 32, 2) );
+  rs.push(R); rs.sort((p, q) => p - q);
+  const hAt = (it, rr) => { const ap = it.kind === "row" && it.rows[0].ap; return ap ? it.hIn + gOf(ap, rr) * (it.hOut - it.hIn) : it.hIn; };
+  const geo = (rr) => { const top = new Array(items.length); let y = yBot; for (let k = items.length - 1; k >= 0; k--) { y -= hAt(items[k], rr); top[k] = y; } return top; };
+  const G = new Map(rs.map((rr) => [rr, geo(rr)]));
+  const geoAt = (rr) => (G.has(rr) ? G.get(rr) : geo(rr));
+  // polygon of item k between radii r0 and r1, mirrored to both sides; f(rr) -> [yTop, yBottom]
+  const poly = (k, r0, r1, f, fill, t, extra = "") => {
+    const pts = [r0, ...rs.filter((rr) => rr > r0 && rr < r1), r1];
+    const tops = pts.map((rr) => [rr, f(rr)[0]]), bots = pts.map((rr) => [rr, f(rr)[1]]);
+    if (pts.every((rr, i) => bots[i][1] - tops[i][1] < 0.05)) return "";
+    const side = (sg) => [...tops.map(([rr, y]) => `${X(sg * rr).toFixed(1)},${y.toFixed(1)}`), ...bots.reverse().map(([rr, y]) => `${X(sg * rr).toFixed(1)},${y.toFixed(1)}`)].join(" ");
+    const st = /stroke=/.test(extra) ? "" : 'stroke="#495057" stroke-width="0.6"';
+    const one = (sg) => `<polygon points="${side(sg)}" fill="${fill}" ${st} ${extra}>${tip(t)}</polygon>`;
+    if (r0 === 0) {        // one polygon across the axis (no seam at r = 0)
+      const T = [...tops].reverse().map(([rr, y]) => [-rr, y]).concat(tops.slice(1)), B = bots;   // B: r ascending
+      const Bf = [...B].reverse().concat(B.slice(1).map(([rr, y]) => [-rr, y]));
+      const ptsS = [...T, ...Bf].map(([rr, y]) => `${X(rr).toFixed(1)},${y.toFixed(1)}`).join(" ");
+      return `<polygon points="${ptsS}" fill="${fill}" ${st} ${extra}>${tip(t)}</polygon>`;
+    }
+    const o = one(1); bots.reverse(); return o + one(-1);
+  };
+  items.forEach((it, k) => {
     const r = it.rows[0], ap = it.kind === "row" && r.ap;
     const fillIn = it.kind === "block" ? (it.rows.length > 1 ? "url(#xsblk)" : layerColor(r)) : layerColor(r);
     const lab = it.kind === "block" ? `${it.label} · ${(it.t / 1000).toFixed(3)} µm${it.names ? ` (${it.names})` : ""}` : `${r.name} · ${fmt(r.t, 4)} nm`;
-    // inside the aperture (|r| < D/2)
-    out.push(rect(X(-a), X(a), it.yIn, it.hIn, fillIn, `inside: ${lab}`, ap ? 'stroke="#c92a2a" stroke-width="1.6"' : ""));
-    // outside (both sides)
-    let fillOut = fillIn, tOut = lab, extra = "";
-    if (ap) {
-      extra = 'stroke="#c92a2a" stroke-width="1.6"';
-      if (ap.clad === "replace") {
-        fillOut = ap.clad_material && ap.clad_material.material === "Air" ? "#ffffff" : apXsMatColor(ap.clad_material, r);
-        if (ap.kind === "oxide") fillOut = "url(#xsox)";
-        tOut = `outside: ${apXsMatName(ap.clad_material)} · ${fmt(ap.t_clad, 4)} nm`;
-        if (ap.clad_material && ap.clad_material.material === "Air") extra += ' stroke-dasharray="3 2"';
-      } else if (ap.clad === "remove") tOut = "outside: absent";
-      else tOut = `outside: ${r.name} · ${fmt(ap.t_clad, 4)} nm`;
+    const span = (rr) => { const g = geoAt(rr); return [g[k], g[k] + hAt(it, rr)]; };
+    if (!ap) { out.push(poly(k, 0, R, span, fillIn, lab)); return; }
+    const red = 'stroke="#c92a2a" stroke-width="1.6"';
+    const Lt = ap.taper ? ap.taper.length_um : 0;
+    if (ap.clad === "replace") {
+      const air = ap.clad_material && ap.clad_material.material === "Air";
+      const fillOut = ap.kind === "oxide" ? "url(#xsox)" : air ? "#ffffff" : apXsMatColor(ap.clad_material, r);
+      const tOut = `outside: ${apXsMatName(ap.clad_material)} · ${fmt(ap.t_clad, 4)} nm`;
+      out.push(poly(k, 0, a + Lt, span, fillIn, `inside: ${lab}`, red));
+      if (Lt > 0) {          // the converted part grows from the tip, centered in the layer
+        const wedge = (rr) => { const [y0, y1] = span(rr), m = (y0 + y1) / 2, hh = gOf(ap, rr) * it.hOut / 2; return [m - hh, m + hh]; };
+        out.push(poly(k, a, a + Lt, wedge, fillOut, `taper (${ap.taper.profile}, ${fmt(Lt, 4)} µm): ${tOut}`, `stroke="#c92a2a" stroke-width="0.8"${air ? ' stroke-dasharray="3 2"' : ""}`));
+      }
+      out.push(poly(k, a + Lt + (Lt > 0 ? 0 : 1e-6 * Math.max(a, 1)), R, span, fillOut, tOut, red + (air ? ' stroke-dasharray="3 2"' : "")));
+    } else {
+      out.push(poly(k, 0, R, span, fillIn, ap.clad === "remove" ? `${lab} (absent outside${Lt > 0 ? `, ${ap.taper.profile} taper ${fmt(Lt, 4)} µm` : ""})` : lab, red));
     }
-    out.push(rect(x0, X(-a), it.yOut, it.hOut, fillOut, tOut, extra), rect(X(a), x1, it.yOut, it.hOut, fillOut, tOut, extra));
+  });
+  // break marks: a white zig-zag band across the middle of each broken layer (it follows any step)
+  items.forEach((it, k) => {
+    if (!it.brk) return;
+    const band = (rr) => { const g = geoAt(rr), m = g[k] + hAt(it, rr) / 2; return [m - 4, m + 4]; };
+    out.push(poly(k, 0, R, band, "#ffffff", `${it.rows[0].name}: ${fmt(it.t, 4)} nm (break: the middle is not drawn)`, 'stroke="#868e96" stroke-width="0.8" stroke-dasharray="4 2"'));
+  });
+  for (const it of items) {
+    const r = it.rows[0], ap = it.kind === "row" && r.ap;
     if (it.kind === "block" && it.rows.length > 1) {
       const yc = it.yIn + it.hIn / 2 + 4;
       out.push(`<text x="${(X(-a) + X(a)) / 2}" y="${yc}" text-anchor="middle" font-size="11" fill="#212529" style="paint-order:stroke" stroke="#fff" stroke-width="3">${subSVG(it.label)}</text>`);
@@ -514,7 +571,7 @@ function apXsSVG(xs, D, opts = {}) {
     if (ap) {
       const yr = (ap.clad === "remove" ? it.yOut : it.yOut + it.hOut / 2) + 4;
       const note = ap.core === "remove" ? `absent inside (layer only outside)|layers above step down inside`
-        : ap.clad === "remove" ? "outside: absent|layers above step down" : ap.clad === "replace" ? `outside: ${apXsMatName(ap.clad_material)}, ${fmt(ap.t_clad, 4)} nm` : (ap.t_clad !== r.t ? `outside: ${fmt(ap.t_clad, 4)} nm` : "outside: as entered");
+        : ap.clad === "remove" ? `outside: absent|layers above step down${ap.taper ? `|${ap.taper.profile} taper, ${fmt(ap.taper.length_um, 4)} µm` : ""}` : ap.clad === "replace" ? `outside: ${apXsMatName(ap.clad_material)}, ${fmt(ap.t_clad, 4)} nm${ap.taper ? `|${ap.taper.profile} taper, ${fmt(ap.taper.length_um, 4)} µm` : ""}` : (ap.t_clad !== r.t ? `outside: ${fmt(ap.t_clad, 4)} nm` : "outside: as entered");
       out.push(`<line x1="${x1}" y1="${yr - 4}" x2="${xn + 8}" y2="${yr - 4}" stroke="#c92a2a" stroke-width="0.8"/><text x="${xn + 11}" y="${yr}" font-size="11" fill="#c92a2a">${apXsWrap(note, noteChars).map((t, k) => `<tspan x="${xn + 11}" dy="${k ? 13 : 0}">${subSVG(t)}</tspan>`).join("")}</text>`);
     }
   }
@@ -533,7 +590,14 @@ function apXsSVG(xs, D, opts = {}) {
       const r = it.rows[0], za = r.z0, zb = r.z0 + r.t;
       for (let i = 0; i < f.z.length; i++) {
         if (f.z[i] < za || f.z[i] > zb) continue;
-        pts.push([sx0 + (sx1 - sx0) * E[i] / emax, it.yIn + it.hIn * (f.z[i] - za) / r.t]);
+        let y;
+        if (!it.brk) y = it.yIn + it.hIn * (f.z[i] - za) / r.t;
+        else {                                           // only the true-scale ends of a broken layer
+          const dt = (f.z[i] - za) * it.brk.k, db = (zb - f.z[i]) * it.brk.k;
+          if (dt <= it.brk.seg) y = it.yIn + dt; else if (db <= it.brk.seg) y = it.yIn + it.hIn - db;
+          else { if (pts.length && pts[pts.length - 1]) pts.push(null); continue; }
+        }
+        pts.push([sx0 + (sx1 - sx0) * E[i] / emax, y]);
       }
       pts.push(null);
     }
