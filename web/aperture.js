@@ -114,7 +114,7 @@ function apLayersUI() {
       : k === "oxide" ? `<span title="The oxidized layer outside the aperture. Default AlOx (Knopp et al. 1998). Choose another material, or a custom index (n, k) for a measured oxide, e.g. in InP or GaN devices.">${apMatSelect(cladSpec, "clad_material")}</span>`
       : k === "tj_regrown" ? `<span title="The material grown over the etched tunnel junction (InP by default)">${apMatSelect(cladSpec, "clad_material")}</span>`
       : clad === "remove" ? "absent" : "as entered";
-    const thk = clad === "remove" || k === "air_gap" ? "" : `<div class="ap-thk" title="Thickness of this layer outside the aperture, if it differs from the layer as entered (e.g. oxide shrinkage: about 7% for Al0.98Ga0.02As and 12–13% for AlAs, Choquette et al. 1997). Blank = same as entered.">thickness <input type="number" step="any" min="0" data-k="clad_thickness_nm" value="${a.clad_thickness_nm ?? ""}" placeholder="same"> nm</div>`;
+    const thk = clad === "remove" || k === "air_gap" ? "" : `<div class="ap-thk" title="Thickness of this layer outside the aperture, if it differs from the layer as entered (e.g. oxide shrinkage: about 7% for Al0.98Ga0.02As and 12–13% for AlAs, Choquette et al. 1997). Blank = same as entered.">thickness <input type="number" step="any" min="0" data-k="clad_thickness_nm" value="${a.clad_thickness_nm ?? ""}" placeholder="same"> nm${a.clad_thickness_nm != null ? ` <button class="btn sm" data-act="same" title="Back to the thickness as entered">same as inside</button>` : ""}</div>`;
     h += `<tr data-id="${L._id}"><td class="ap-path">${subHTML(path)}</td><td><select data-k="kind" title="${esc((AP_KINDS.find((x) => x[0] === k) || AP_KINDS[5])[2])}">${AP_KINDS.map(([v, t, tip]) => `<option value="${v}" title="${esc(tip)}" ${v === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select></td>`
       + `<td>${coreCell}</td><td>${cladCell}${thk}</td><td><button class="btn sm" data-act="rm" title="Remove this layer from the aperture">✕</button></td></tr>`;
   }
@@ -122,6 +122,8 @@ function apLayersUI() {
   apEl("ap-layers").querySelectorAll("tr[data-id]").forEach((tr) => {
     const L = marked.find((x) => String(x.L._id) === tr.dataset.id).L;
     tr.querySelector("[data-act=rm]").addEventListener("click", () => { delete L.aperture; changed(); apLayersUI(); });
+    const same = tr.querySelector("[data-act=same]");
+    if (same) same.addEventListener("click", () => { delete L.aperture.clad_thickness_nm; changed(); apLayersUI(); });
     tr.querySelectorAll("[data-k]").forEach((el) => el.addEventListener("change", () => { apEdit(L, el.dataset.k, el.value); changed(); apLayersUI(); }));
   });
 }
@@ -145,15 +147,32 @@ function apEdit(L, key, val) {
 function apRun() {
   const a = S.design && S.design.aperture;
   AP.res = null; AP.err = null;
+  const gen = (AP.gen = (AP.gen || 0) + 1);
   if (a && a.enabled && apLeaves().some((x) => x.L.aperture) && a.diameter_um > 0) {
-    const D = +a.diameter_um, top = Math.max(2 * D, 10), Ds = [];
-    // 64 diameters: fine enough to resolve the knee where a mode approaches cutoff (LP01: weak binding)
-    for (let k = 0; k < 64; k++) Ds.push(+(0.8 + (top - 0.8) * k / 63).toFixed(3));
-    try { AP.res = call("aperture_analysis", designJSON(), JSON.stringify({ diameters: Ds })); }
+    try { AP.res = call("aperture_analysis", designJSON(), "{}"); }
     catch (e) { AP.err = e.message; }
     if (AP.res && AP.res.warnings && AP.res.warnings.length) toast(AP.res.warnings.join(" "), true, 9000);
+    // the mode-versus-diameter curves are a second, separate solve, so the results above appear first
   }
   apRender();
+  if (AP.res && AP.res.guiding === "guiding") apCurves(gen);   // runs after the next paint (withBusy)
+}
+
+// 64 diameters, geometrically spaced from 0.8 µm to 2D: dense at small D, where modes approach cutoff and
+// bend sharply (a coarse grid draws a false kink there), sparse at large D, where the curves are smooth
+function apCurves(gen) {
+  const a = S.design && S.design.aperture, res = AP.res;
+  if (gen !== AP.gen || !res || !a) return;
+  const D = +a.diameter_um, top = Math.max(2 * D, 10), Ds = [];
+  for (let k = 0; k < 64; k++) Ds.push(+(0.8 * Math.pow(top / 0.8, k / 63)).toFixed(4));
+  withBusy(() => {
+    let r = null;
+    try { r = call("aperture_analysis", designJSON(), JSON.stringify({ diameters: Ds, threshold: false, names: (res.modes || []).slice(0, 8).map((m) => m.name) })); }
+    catch (e) { return; }
+    if (gen !== AP.gen || AP.res !== res || !r || !r.vs_diameter) return;
+    res.vs_diameter = r.vs_diameter;
+    if (res.modes && res.modes.length) apVsD(res); else apRender();
+  }, "Computing mode curves…");
 }
 
 function apRender() {

@@ -345,6 +345,17 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
       ok(r.modes[0].name === "LP01" && r.dlambda > 0 && r.V > 0 && r.vs_diameter, "aperture", "oxide: missing LP01 / V / curves");
     }
     await checkArea(p, "aperture (oxide)", "#tab-aperture", "ap_oxide");
+    {
+      // outside thickness: 0 is allowed (layer absent outside), and "same as inside" restores the default
+      const thk = '#ap-layers input[data-k="clad_thickness_nm"]';
+      await p.fill(thk, "0"); await p.press(thk, "Enter"); await idle(p, 400);
+      const z = await p.evaluate(() => ({ e: AP.err, g: AP.res && AP.res.guiding, t: apLeaves().filter((x) => x.L.aperture).map((x) => x.L.aperture.clad_thickness_nm) }));
+      ok(!z.e && z.g && z.t[0] === 0, "aperture", `outside thickness 0: ${JSON.stringify(z)}`);
+      ok(await p.locator('#ap-layers [data-act="same"]').count() >= 1, "aperture", "no 'same as inside' button after a thickness is set");
+      await p.locator('#ap-layers [data-act="same"]').first().click(); await idle(p, 400);
+      const back = await p.evaluate(() => ({ t: apLeaves().filter((x) => x.L.aperture)[0].L.aperture.clad_thickness_nm, v: document.querySelector('#ap-layers input[data-k="clad_thickness_nm"]').value, dl: AP.res && AP.res.dlambda }));
+      ok(back.t === undefined && back.v === "" && Math.abs(back.dl - r.dlambda) < 1e-9, "aperture", `'same as inside' did not restore the thickness: ${JSON.stringify(back)}`);
+    }
     for (const kind of ["air_gap", "tj_etched", "tj_regrown", "dielectric", "custom", "oxide"]) {
       await p.evaluate((k) => { const sel = document.querySelector('#ap-layers select[data-k="kind"]'); sel.value = k; sel.dispatchEvent(new Event("change")); }, kind);
       await idle(p, 400);
