@@ -327,7 +327,8 @@ def aperture_analysis(design_json, options_json="{}"):
         s = _structure(design_json)
         o = json.loads(options_json or "{}")
         r = aperture.analyze(s, max_modes=int(o.get("max_modes", 12)),
-                             with_threshold=bool(o.get("threshold", True)), diameters=o.get("diameters"))
+                             with_threshold=bool(o.get("threshold", True)), diameters=o.get("diameters"),
+                             curve_names=o.get("names"))
         return ok(r)
     except Exception as e:
         return fail(e)

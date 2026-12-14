@@ -261,13 +261,16 @@ def lp_modes_V(V, lmax=60):
 def _lp_modes_region(a_nm, lc, lcl, Nc, Ncl, max_modes=40):
     """Exact LP mode wavelengths with nu_i(lambda): [(l, m, lambda, u, w)], sorted by wavelength (longest first)."""
     modes = []
+    # lambda = lc - (lc - lcl) s^2 maps s in (0, 1) to u from 0 to about V, nearly linearly; consecutive roots of
+    # one l are ~pi apart in u, so 30 grid points per unit of V brackets every root with a wide margin
+    V0 = float(_uw(lcl, a_nm, lc, lcl, Nc, Ncl)[0])
+    npts = 600 + int(30 * V0)
     for l in range(0, 200):
-        # lambda = lc - (lc - lcl) s^2 maps s in (0, 1) to u from 0 to ~V
-        s = np.linspace(1e-3, 1 - 1e-9, 600 + int(20 * np.sqrt(max(Nc, 1)) * 2 * np.pi * a_nm / lc))
+        s = np.linspace(1e-3, 1 - 1e-9, npts)
         lam = lc - (lc - lcl) * s ** 2
         u, w = _uw(lam, a_nm, lc, lcl, Nc, Ncl)
         if l >= 1:                       # roots have u > j_{l-1,1} >= 2.405 (see lp_modes_V)
-            keep = u > 2.0
+            keep = u > max(2.0, float(l))   # and j_{l-1,1} > l for every l >= 1: no root below u = l
             if not keep.any():
                 break
             s, lam, u, w = s[keep], lam[keep], u[keep], w[keep]
@@ -286,9 +289,16 @@ def _lp_modes_region(a_nm, lc, lcl, Nc, Ncl, max_modes=40):
             # superlinear and always bracketed
             lo, hi, flo, fhi = s[idx].copy(), s[idx + 1].copy(), F[idx].copy(), F[idx + 1].copy()
             side = np.zeros(len(idx))
+            prev = np.full(len(idx), np.nan)
             for _ in range(40):
                 mid = (lo * fhi - hi * flo) / (fhi - flo)
                 mid = np.where(np.isfinite(mid) & (mid > lo) & (mid < hi), mid, 0.5 * (lo + hi))
+                # converged: the secant point no longer moves (it can sit at one end of a bracket that never
+                # collapses to zero width, so the width test below alone can run all 40 steps)
+                if np.all(np.abs(mid - prev) < 1e-14):
+                    lo = hi = mid
+                    break
+                prev = mid
                 uu, ww = _uw(lc - (lc - lcl) * mid ** 2, a_nm, lc, lcl, Nc, Ncl)
                 fm = _lp_F(l, uu, ww)
                 left = np.sign(fm) == np.sign(flo)         # root lies in [mid, hi]
@@ -325,7 +335,7 @@ def radial_profile(l, u, w, a_um, r_max_um, points=241):
 
 
 # ---------------------------------------------------------------------------------------- main entry
-def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None) -> dict:
+def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, curve_names=None) -> dict:
     """Full Stage A report. diameters: optional list (µm) for the mode-wavelength-versus-diameter curves
     (lateral solve only: the two 1D resonances do not depend on the diameter)."""
     ap = s.aperture or {}
@@ -438,10 +448,10 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None) -> 
         for md in res["modes"]:
             md["dlambda_01"] = l01 - md["lambda"]
     if diameters:
-        names = [m["name"] for m in res["modes"][:8]] or ["LP01"]
+        names = list(curve_names or []) or [m["name"] for m in res["modes"][:8]] or ["LP01"]
         curves = {n: [] for n in names}
         for Dk in diameters:
-            got = {f"LP{l}{m}": lm for (l, m, lm, u, w) in _lp_modes_region(float(Dk) * 1e3 / 2, lc, lcl, Nc, Ncl, 16)}
+            got = {f"LP{l}{m}": lm for (l, m, lm, u, w) in _lp_modes_region(float(Dk) * 1e3 / 2, lc, lcl, Nc, Ncl, len(names) + 4)}
             for n in names:
                 curves[n].append(got.get(n))
         res["vs_diameter"] = {"D_um": [float(x) for x in diameters], "lambda": curves}
