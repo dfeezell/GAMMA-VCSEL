@@ -22,7 +22,7 @@ const AP_ACT = [["keep", "as entered"], ["remove", "absent"], ["replace", "repla
 const AP_COLORS = ["#d9480f", "#1c7ed6", "#37b24d", "#7048e8", "#f59f00", "#0ca678", "#e64980", "#495057", "#74b816", "#1098ad", "#ae3ec9", "#f76707"];
 
 function initApertureTab() {
-  ["ap-on", "ap-d", "ap-disp", "ap-wa", "ap-mesa-on", "ap-mesa-d", "ap-mesa-dep"].forEach((id) => apEl(id).addEventListener("change", () => { apToDesign(); changed(); }));
+  ["ap-on", "ap-d", "ap-disp", "ap-wa", "ap-full", "ap-full-n", "ap-mesa-on", "ap-mesa-d", "ap-mesa-dep"].forEach((id) => apEl(id).addEventListener("change", () => { apToDesign(); changed(); }));
   apEl("ap-mesa-fill").addEventListener("change", (e) => {
     const k = e.target.dataset.k; if (!k || !S.design) return;
     apToDesign();
@@ -51,6 +51,7 @@ function apToDesign() {
   const d = apEl("ap-d").value.trim(), wa = apEl("ap-wa").value.trim();
   const a = { enabled: apEl("ap-on").checked, diameter_um: d === "" ? null : Number(d), dispersion: apEl("ap-disp").value };
   if (wa !== "" && Number(wa) !== 0) a.clad_well_alpha = Number(wa);
+  if (apEl("ap-full").checked) { a.full_solver = true; a.full_modes = Math.min(6, Math.max(1, Math.round(Number(apEl("ap-full-n").value) || 2))); }
   const old = (S.design.aperture && S.design.aperture.mesa) || {}, md = apEl("ap-mesa-d").value.trim(), mdep = apEl("ap-mesa-dep").value.trim();
   if (apEl("ap-mesa-on").checked || old.diameter_um != null)
     a.mesa = { enabled: apEl("ap-mesa-on").checked, diameter_um: md === "" ? null : Number(md), etch_depth_um: mdep === "" ? null : Number(mdep), fill: old.fill || { material: "Air" } };
@@ -63,6 +64,8 @@ function apFromDesign() {
   apEl("ap-d").value = a.diameter_um ?? 5;
   apEl("ap-disp").value = a.dispersion === "hadley" ? "hadley" : "dispersive";
   apEl("ap-wa").value = a.clad_well_alpha ?? 0;
+  apEl("ap-full").checked = !!a.full_solver;
+  apEl("ap-full-n").value = a.full_modes ?? 2;
   const m = a.mesa || {};
   apEl("ap-mesa-on").checked = !!m.enabled;
   apEl("ap-mesa-d").value = m.diameter_um ?? "";
@@ -178,13 +181,28 @@ function apRun() {
   AP.res = null; AP.err = null;
   const gen = (AP.gen = (AP.gen || 0) + 1);
   if (a && a.enabled && apLeaves().some((x) => x.L.aperture) && a.diameter_um > 0) {
-    try { AP.res = call("aperture_analysis", designJSON(), "{}"); }
+    try { AP.res = call("aperture_analysis", designJSON(), JSON.stringify({ no_full: true })); }
     catch (e) { AP.err = e.message; }
     if (AP.res && AP.res.warnings && AP.res.warnings.length) toast(AP.res.warnings.join(" "), true, 9000);
     // the mode-versus-diameter curves are a second, separate solve, so the results above appear first
   }
   apRender();
-  if (AP.res && AP.res.guiding === "guiding") apCurves(gen);   // runs after the next paint (withBusy)
+  if (AP.res && (AP.res.guiding === "guiding" || AP.res.mesa)) apCurves(gen);   // runs after the next paint (withBusy)
+  if (AP.res && a.full_solver && AP.res.modes && AP.res.modes.length) apFull(gen);
+}
+
+// optional full solve (aperture diffraction and scattering loss): a third call, after the results and curves
+function apFull(gen) {
+  withBusy(() => {
+    if (gen !== AP.gen || !AP.res) return;
+    let r = null;
+    try { r = call("aperture_analysis", designJSON(), "{}"); } catch (e) { toast(`Full solver: ${e.message}`, true, 9000); return; }
+    if (gen !== AP.gen || !AP.res || !r) return;
+    for (const k of ["full"]) AP.res[k] = r[k];
+    (r.modes || []).forEach((m, i) => { const t = AP.res.modes[i]; if (t && t.name === m.name) for (const k of ["lambda_full", "gth_full", "tau_full_ps", "alpha_edge"]) if (m[k] != null) t[k] = m[k]; });
+    const extra = (r.warnings || []).filter((w) => /full/i.test(w)); if (extra.length) toast(extra.join(" "), true, 9000);
+    apRender();
+  }, "Full solver: aperture loss…");
 }
 
 // 64 diameters, geometrically spaced from 0.8 µm to 2D: dense at small D, where modes approach cutoff and
@@ -196,7 +214,7 @@ function apCurves(gen) {
   for (let k = 0; k < 64; k++) Ds.push(+(0.8 * Math.pow(top / 0.8, k / 63)).toFixed(4));
   withBusy(() => {
     let r = null;
-    try { r = call("aperture_analysis", designJSON(), JSON.stringify({ diameters: Ds, threshold: false, names: (res.modes || []).slice(0, 8).map((m) => m.name) })); }
+    try { r = call("aperture_analysis", designJSON(), JSON.stringify({ no_full: true, diameters: Ds, threshold: false, names: (res.modes || []).slice(0, 8).map((m) => m.name) })); }
     catch (e) { return; }
     if (gen !== AP.gen || AP.res !== res || !r || !r.vs_diameter) return;
     res.vs_diameter = r.vs_diameter;
@@ -249,8 +267,15 @@ function apRender() {
     const ms = !!r.mesa, e = (v) => (v == null || !Number.isFinite(v) ? "—" : v === 0 ? "0" : v.toExponential(2));
     h += `<div class="table-scroll"><table class="t res-table ap-modes" style="margin-top:6px"><thead><tr><th>Mode</th><th class="r">λ (nm)</th><th class="r">Δλ from LP<sub>01</sub> (nm)</th><th class="r">Lateral confinement Γ<sub>lat</sub></th><th class="r">Photon lifetime τ<sub>p</sub> (cold, ps)</th><th class="r">Threshold g<sub>th</sub> (cm<sup>−1</sup>)</th>${ms ? `<th class="r" title="Fraction of the mode's power beyond the mesa wall (in the etched region)">Power beyond the wall</th><th class="r" title="|E|² at the mesa wall relative to the mode's peak">|E|² at the wall / peak</th>` : ""}<th class="r">u, w</th><th class="r">Degeneracy</th></tr></thead><tbody>`;
     r.modes.forEach((m, i) => { h += `<tr><td><span style="display:inline-block;width:12px;height:3px;background:${AP_COLORS[i % AP_COLORS.length]};vertical-align:middle;margin-right:6px"></span>LP<sub>${m.l}${m.m}</sub></td><td class="n">${f(m.lambda, 7)}</td><td class="n">${f(m.dlambda_01, 4)}</td><td class="n">${f(m.gamma_lat, 4)}</td><td class="n">${f(m.tau_ps, 4)}</td><td class="n">${m.gth == null && r.gth_core != null ? "not reached" : f(m.gth, 5)}</td>${ms ? `<td class="n">${e(m.p_wall)}</td><td class="n">${e(m.I_wall)}</td>` : ""}<td class="n">${m.u == null ? "graded" : `${f(m.u, 4)}, ${f(m.w, 4)}`}</td><td class="n">${m.degeneracy}</td></tr>`; });
-    h += `</tbody></table></div><p class="note">Per-mode lifetime and threshold: the mode's decay rate is the field-weighted mean of the core and cladding rates, 1/τ<sub>p</sub> = Γ<sub>w</sub>/τ<sub>core</sub> + (1 − Γ<sub>w</sub>)/τ<sub>clad</sub> with Γ<sub>w</sub> = N<sub>core</sub>P<sub>core</sub>/(N<sub>core</sub>P<sub>core</sub> + N<sub>clad</sub>P<sub>clad</sub>) (first-order effective frequency); this is the lifetime of the whole apertured cavity for that mode. Gain is only in the core wells; the wells outside are unpumped. Diffraction and scattering at the aperture edge are not included yet (Stage B), so thresholds are lower bounds and lifetimes upper bounds. Weak-guidance LP modes (Gloge 1971).${r.mesa ? " Mesa: the etched region is a third lateral region (ν<sub>clad</sub> + Δε); scattering by a rough sidewall is not included yet, and it grows with the power beyond the wall and |E|² at the wall shown here." : ""}</p>`;
+    h += `</tbody></table></div><p class="note">Per-mode lifetime and threshold: the mode's decay rate is the field-weighted mean of the core and cladding rates, 1/τ<sub>p</sub> = Γ<sub>w</sub>/τ<sub>core</sub> + (1 − Γ<sub>w</sub>)/τ<sub>clad</sub> with Γ<sub>w</sub> = N<sub>core</sub>P<sub>core</sub>/(N<sub>core</sub>P<sub>core</sub> + N<sub>clad</sub>P<sub>clad</sub>) (first-order effective frequency); this is the lifetime of the whole apertured cavity for that mode. Gain is only in the core wells; the wells outside are unpumped. Diffraction and scattering at the aperture edge are not included here (tick <b>Full solver</b> for them), so these thresholds are lower bounds and lifetimes upper bounds. Weak-guidance LP modes (Gloge 1971).${r.mesa ? " Mesa: the etched region is a third lateral region (ν<sub>clad</sub> + Δε); scattering by a rough sidewall is not included yet, and it grows with the power beyond the wall and |E|² at the wall shown here." : ""}</p>`;
   }
+  const fm = (r.modes || []).filter((m) => m.gth_full != null);
+  if (fm.length) {
+    const F = r.full || {};
+    h += `<div class="ap-sub"><b>Full solution: aperture diffraction and scattering loss included</b></div><div class="table-scroll"><table class="t res-table ap-modes"><thead><tr><th>Mode</th><th class="r">λ (nm)</th><th class="r">Shift from Stage A (pm)</th><th class="r">Threshold g<sub>th</sub> (cm<sup>−1</sup>)</th><th class="r">Increase over Stage A</th><th class="r">Photon lifetime τ<sub>p</sub> (cold, ps)</th><th class="r" title="Extra modal loss from the aperture edge, in the same units as α_i + α_m: (1/τ_full − 1/τ_StageA) n_g / c">Aperture loss α<sub>ap</sub> (cm<sup>−1</sup>)</th></tr></thead><tbody>`;
+    fm.forEach((m) => { const i = r.modes.indexOf(m); h += `<tr><td><span style="display:inline-block;width:12px;height:3px;background:${AP_COLORS[i % AP_COLORS.length]};vertical-align:middle;margin-right:6px"></span>LP<sub>${m.l}${m.m}</sub></td><td class="n">${f(m.lambda_full, 7)}</td><td class="n">${f(1000 * (m.lambda_full - m.lambda), 3)}</td><td class="n">${f(m.gth_full, 5)}</td><td class="n">${m.gth ? f(100 * (m.gth_full / m.gth - 1), 3) + " %" : "—"}</td><td class="n">${f(m.tau_full_ps, 4)}</td><td class="n">${m.alpha_edge != null && m.alpha_edge < 0.05 ? `<span title="Below the solver's resolution (${f(m.alpha_edge, 2)} cm⁻¹): no measurable edge loss">≈ 0</span>` : f(m.alpha_edge, 3)}</td></tr>`; });
+    h += `</tbody></table></div><p class="note">Scalar eigenmode expansion of the whole cavity (no effective-index separation): ${F.basis} lateral modes on r ≤ ${f(F.R_um, 3)} µm plus an absorbing layer, solved in ${f(F.seconds, 2)} s. On the Bienstman et al. (2001) benchmark it lands among the full-wave models. Stage A thresholds miss this loss; it grows quickly as the aperture shrinks.</p>`;
+  } else if (S.design.aperture.full_solver && r.modes && r.modes.length) h += `<p class="note">Full solver: computing…</p>`;
   out.innerHTML = h;
   apEl("ap-csv").addEventListener("click", apCSV);
   const sel = apEl("ap-mode"), prev = sel.value;
@@ -445,6 +470,8 @@ function apCSV() {
   if (r.modes.length) {
     s += "\nmode,lambda_nm,dlambda_from_LP01_nm,gamma_lat,tau_p_cold_ps,gth_cm-1,u,w,degeneracy" + (r.mesa ? ",power_beyond_wall,I_wall_over_peak" : "") + "\n";
     for (const m of r.modes) s += `LP${m.l}${m.m},${m.lambda},${m.dlambda_01},${m.gamma_lat},${m.tau_ps},${m.gth ?? ""},${m.u},${m.w},${m.degeneracy}${r.mesa ? `,${m.p_wall},${m.I_wall}` : ""}\n`;
+    const fm = r.modes.filter((m) => m.gth_full != null);
+    if (fm.length) { s += "\nfull_solver_mode,lambda_nm,gth_cm-1,tau_p_cold_ps,aperture_loss_cm-1\n"; for (const m of fm) s += `LP${m.l}${m.m},${m.lambda_full},${m.gth_full},${m.tau_full_ps},${m.alpha_edge ?? ""}\n`; }
     s += "\nr_um," + r.modes.map((m) => `I_LP${m.l}${m.m}`).join(",") + "\n";
     r.modes[0].r_um.forEach((x, i) => { s += `${x},${r.modes.map((m) => m.I[i]).join(",")}\n`; });
   }

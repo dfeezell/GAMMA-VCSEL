@@ -360,7 +360,7 @@ def _taper_rings(s: Structure, a_um, Lt_um, alpha_w, lc, lcl, disp):
         wk = _weights(mk, lk.real)
         out.append({"r0_nm": r0 * 1e3, "r1_nm": r1 * 1e3, "a_nm": a_um * 1e3, "lam": float(lk.real), "lamc": lk,
                     "N": wk["nng"] if disp != "hadley" else wk["n2"], "wim": -float(np.imag(1 / lk)),
-                    "tau_ps": _tau_ps(lk)})
+                    "tau_ps": _tau_ps(lk) * wk["nng"] / wk["n2"]})
     for g in out:
         g.pop("lamc")
     if len(_RING_CACHE) > 8:
@@ -571,9 +571,17 @@ def _qnm(model: laser.Model, lam_guess, gain=0.0):
 
 
 def _tau_ps(lamc):
-    """Photon lifetime of a quasi-normal mode: |E|^2 decays as exp(-2 Im(w) t), w = 2 pi c / lambda."""
+    """Decay time of a quasi-normal mode found with the indices held at their real-wavelength values:
+    |E|^2 decays as exp(-2 Im(w) t), w = 2 pi c / lambda. With material dispersion this is the phase-velocity
+    value; the photon lifetime (stored energy / power lost, energy density n n_g |E|^2, as on the Results tab)
+    is this times <n n_g>/<n^2> (first order): use _tau_energy."""
     w_im = -2 * np.pi * 2.99792458e5 * (-np.imag(1 / lamc))     # Im omega in 1/ps (c in nm/ps); <0 = decay
     return float(1 / (-2 * w_im)) if w_im < 0 else float("inf")
+
+
+def _tau_energy(lamc, w):
+    """Photon lifetime of a 1D stack, consistent with the Results tab (dispersive stored energy n n_g |E|^2)."""
+    return _tau_ps(lamc) * w["nng"] / w["n2"]
 
 
 # ---------------------------------------------------------------------------------------- lateral LP modes
@@ -799,9 +807,9 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
 
     res = {"diameter_um": D, "dispersion": disp, "lambda_core": lc, "lambda_clad": lcl, "dlambda": dlam,
            "lambda_core_complex": [lc0.real, lc0.imag], "lambda_clad_complex": [lcl0.real, lcl0.imag],
-           "tau_core_ps": _tau_ps(lc0), "tau_clad_ps": _tau_ps(lcl0),
-           "Q_core": float(lc0.real / (2 * lc0.imag)) if lc0.imag > 0 else float("inf"),
-           "Q_clad": float(lcl0.real / (2 * lcl0.imag)) if lcl0.imag > 0 else float("inf"),
+           "tau_core_ps": _tau_energy(lc0, wc), "tau_clad_ps": _tau_energy(lcl0, wcl),
+           "Q_core": float(lc0.real / (2 * lc0.imag) * wc["nng"] / wc["n2"]) if lc0.imag > 0 else float("inf"),
+           "Q_clad": float(lcl0.real / (2 * lcl0.imag) * wcl["nng"] / wcl["n2"]) if lcl0.imag > 0 else float("inf"),
            "n_core": float(n_core), "n_clad": n_clad, "dn_eff": dn, "dn_rel": float(dn / n_core),
            "dn_hadley": hadley_dn, "d_n2": float(d_n2), "N_core": Nc, "N_clad": Ncl,
            "ng_core": wc["ng"], "ng_clad": wcl["ng"], "gamma_z_core": wc["gamma_z"], "V": V, "guiding": guide,
@@ -887,7 +895,7 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
             I = np.interp(rr * 1e3, r, phi ** 2, right=0.0)
             I = I / I.max()
             mode = {"l": l, "m": m, "name": f"LP{l}{m}", "lambda": lam_m, "u": None, "w": None, "b": None,
-                    "gamma_lat": gl, "degeneracy": 2 if l == 0 else 4, "r_um": rr, "I": I,
+                    "gamma_lat": gl, "degeneracy": 2 if l == 0 else 4, "r_um": rr, "I": I, "_phi": (r * 1e-3, phi),
                     "gamma_w": gw, "tau_ps": float(1 / rate) if rate > 0 else float("inf")}
             if mesa:
                 mode["p_wall"] = float(w2[r > Rm_nm].sum() / w2.sum())          # power beyond the sidewall
@@ -904,7 +912,8 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
             gw = Nc * Pc / (Nc * Pc + Ncl * Pcl)
             r, I = radial_profile(l, u, w, D / 2, r_max)
             mode = {"l": l, "m": m, "name": f"LP{l}{m}", "lambda": lam_m, "u": u, "w": w, "b": w ** 2 / (u ** 2 + w ** 2),
-                    "gamma_lat": gl, "degeneracy": 2 if l == 0 else 4, "r_um": r, "I": I}
+                    "gamma_lat": gl, "degeneracy": 2 if l == 0 else 4, "r_um": r, "I": I,
+                    "_phi": (r, np.sign(np.concatenate([jn(l, u * r[r <= D / 2] / (D / 2)), np.full(int((r > D / 2).sum()), np.sign(jn(l, u)) or 1.0)])) * np.sqrt(I))}
             # cold-cavity lifetime of this lateral mode: its decay rate is the field-weighted mean of the core and
             # cladding stack rates (same first-order effective-frequency weighting as the threshold condition)
             rate = gw * rc + (1 - gw) * rcl
@@ -926,6 +935,14 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
         l01 = res["modes"][0]["lambda"]
         for md in res["modes"]:
             md["dlambda_01"] = l01 - md["lambda"]
+    if ap.get("full_solver") and res["modes"]:
+        try:
+            _full_solve(s, res, core_s, clad_s, a_nm, rings if (tapered or mesa) else [], Lt_um,
+                        (Rm_nm, mr) if mesa else None, int(ap.get("full_modes") or 4), alpha_w, mc, warns)
+        except Exception as e:                                            # Stage A results still stand
+            warns.append(f"Full (edge-loss) solver failed: {e}")
+    for md in res["modes"]:
+        md.pop("_phi", None)
     if diameters:
         names = list(curve_names or []) or [m["name"] for m in res["modes"][:8]] or ["LP01"]
         curves = {n: [] for n in names}
@@ -949,6 +966,86 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
                 curves[n].append(got.get(n))
         res["vs_diameter"] = {"D_um": [float(x) for x in diameters], "lambda": curves}
     return res
+
+
+def _full_solve(s, res, core_s, clad_s, a_nm, rings, Lt_um, mesa, n_full, alpha_w, mc, warns):
+    """Optional Stage B solve (eme.py) of the first n_full modes: wavelength, threshold and cold lifetime with the
+    aperture's diffraction and scattering loss. Adds per mode lambda_full, gth_full, tau_full_ps, alpha_edge."""
+    import time
+    from . import eme
+    t0 = time.time()
+    a_um, lam = a_nm * 1e-3, s.design_wavelength
+    zones = [(a_nm, laser.Model(core_s))]
+    if rings:
+        for k, g in enumerate(rings):
+            rm = 0.5 * (g["r0_nm"] + g["r1_nm"]) * 1e-3
+
+            def g_of(L, rm=rm):
+                t = taper_of(L)
+                return taper_fraction(t[1], (rm - a_um) / t[0]) if t else 1.0
+            sk = local_structure(s, g_of)
+            if alpha_w:
+                for f in sk.flatten():
+                    if f.layer.is_active:
+                        f.layer.absorption = float(f.layer.absorption or 0.0) + alpha_w
+            zones.append((g["r1_nm"], laser.Model(sk)))
+    if mesa:
+        Rm_nm, mr = mesa
+        zones.append((Rm_nm, laser.Model(clad_s)))
+        ms = (s.aperture or {}).get("mesa") or {}
+        split, n_above = _flat_split(clad_s, float(ms.get("etch_depth_um")) * 1e3)
+        fill = ms.get("fill") or {"material": "Air"}
+        split.stack = [_replaced(L, fill, float(L.thickness)) if i < n_above else L for i, L in enumerate(split.stack)]
+        zones.append((np.inf, laser.Model(split)))
+        r_out = Rm_nm
+    else:
+        zones.append((np.inf, laser.Model(clad_s)))
+        r_out = a_nm + Lt_um * 1e3
+    if s.roughness and s.roughness.get("enabled"):
+        warns.append("The full solver does not include interface roughness (the 1D and Stage A results do).")
+    # lateral domain and basis size (convergence studied in tests/test_aperture.py): the domain reaches 6 µm (or
+    # 60%) beyond the outermost lateral feature; cells of 18 nm; basis up to kt = 2.8 k0 n_max
+    nmax = max(float(np.max(np.real(np.concatenate([np.atleast_1d(x) for x in m.indices(lam)])))) for _, m in zones)
+    # the weakest-guided of the solved modes must have decayed well before the absorbing layer
+    r99 = 0.0
+    for md in res["modes"][:n_full]:
+        rr, I = np.asarray(md["r_um"]) * 1e3, np.asarray(md["I"])
+        cum = np.cumsum(I * rr)
+        if cum[-1] > 0:
+            r99 = max(r99, float(rr[min(np.searchsorted(cum, 0.999 * cum[-1]), len(rr) - 1)]))
+    R = max(r_out + 6000.0, 1.6 * r_out, 1.3 * r99 + 2000.0)
+    cells = int(min(max(np.ceil(1.25 * R / 18.0), 300), 1400))
+    nb = int(min(max(np.ceil(2.8 * (2 * np.pi / lam) * nmax * R / np.pi), 80), min(420, cells - 20)))
+    th_ok = res.get("gth_core") is not None
+    bases, cavs, out = {}, {}, []
+    for md in res["modes"][:n_full]:
+        l = md["l"]
+        if l not in bases:
+            bases[l] = eme.LateralBasis(l, R, cells=cells, n_modes=nb)
+            cavs[l] = eme.Cavity(zones, l, bases[l]) if th_ok else None
+        B, cav = bases[l], cavs[l]
+        rr, ph = md["_phi"]
+        tgt = B.coeffs(np.interp(B.r_phys * 1e-3, rr, ph, right=0.0).astype(complex))
+        if cav is None:
+            break
+        g0 = md.get("gth") if md.get("gth") and np.isfinite(md["gth"]) else None
+        if g0 is None:                         # Stage A found no reachable threshold: nothing to start from
+            continue
+        try:
+            lam_f, g_f, it = eme.solve_mode(cav, md["lambda"], g0, tgt)
+        except ValueError as e:
+            warns.append(f"Full solver: {md['name']} {e}.")
+            continue
+        tau = eme.cold_lifetime(cav, lam_f, tgt)
+        md["lambda_full"], md["gth_full"], md["tau_full_ps"] = lam_f, g_f, tau
+        if tau and md.get("tau_ps") and np.isfinite(md["tau_ps"]):
+            ng = res.get("ng_core") or 3.5
+            md["alpha_edge"] = float((1 / tau - 1 / md["tau_ps"]) * ng / C_NM_PS * 1e7)    # 1/ps -> cm^-1
+        out.append(md["name"])
+    res["full"] = {"modes": out, "R_um": R * 1e-3, "basis": nb, "cells": cells, "seconds": time.time() - t0}
+
+
+C_NM_PS = 2.99792458e5
 
 
 def _mode_threshold(mc, th, gw, wim_cl):
