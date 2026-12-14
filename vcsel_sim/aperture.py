@@ -166,6 +166,198 @@ def aperture_layers(s: Structure):
     return res
 
 
+# ---------------------------------------------------------------------------------------- tapered apertures
+TAPER_PROFILES = ("linear", "parabolic")
+TAPER_SAMPLES = 12            # local 1D solves across the taper (nu is piecewise constant over these sub-rings)
+
+
+def taper_of(L: Layer):
+    """(length_um, profile) of an aperture layer's taper, or None (abrupt). A taper needs the layer to be as
+    entered inside the aperture; it then changes gradually into its outside form between r = D/2 (the tip) and
+    r = D/2 + length."""
+    t = (L.aperture or {}).get("taper") or {}
+    try:
+        Lt = float(t.get("length_um") or 0.0)
+    except (TypeError, ValueError):
+        Lt = 0.0
+    if Lt <= 0:
+        return None
+    core = layer_rule(L)[0]
+    if core != "keep":
+        return None
+    prof = t.get("profile", "linear")
+    return Lt, (prof if prof in TAPER_PROFILES else "linear")
+
+
+def taper_fraction(prof, s):
+    """Converted fraction of the layer at normalized distance s = (r - D/2) / length from the tip (0 at the tip,
+    1 at the full outside form). linear: a wedge; parabolic: a rounded tip whose distance from the tip grows as
+    the square of the converted thickness (thickness ~ sqrt(distance))."""
+    s = min(max(float(s), 0.0), 1.0)
+    return s if prof == "linear" else float(np.sqrt(s))
+
+
+def local_structure(s: Structure, g_of) -> Structure:
+    """The 1D stack at a radius where aperture layer L is converted by the fraction g_of(L) in [0, 1]
+    (0 = as inside, 1 = as outside). A partly converted layer is: the outside form (g * outside thickness) centered
+    in the layer, with (1 - g) of the layer as entered split above and below it; for "remove" the layer is just
+    thinner, (1 - g) of it; for "keep" with another outside thickness the thickness goes linearly between the two."""
+    out = s.copy()
+    lam = s.design_wavelength
+
+    def plain(L, t):
+        K = copy.deepcopy(L)
+        K.aperture, K.grade = None, None
+        K.thickness, K.thickness_unit = float(t), "nm"
+        return K
+
+    def walk(items):
+        new = []
+        for it in items:
+            if isinstance(it, Group):
+                it.children = walk(it.children)
+                new.append(it)
+                continue
+            if not it.aperture:
+                new.append(it)
+                continue
+            core, clad, cm, km, tcl = layer_rule(it)
+            g = float(g_of(it))
+            t = it.physical_thickness(lam)
+            if core != "keep" or g >= 1.0:          # no taper on this layer here: the abrupt outside form
+                g = 1.0 if g > 0 else 0.0
+            if g <= 0.0:
+                if core == "keep":
+                    it.aperture = None
+                    new.append(it)
+                elif core == "replace":
+                    new.append(_replaced(it, cm, t))
+                continue
+            if g >= 1.0:
+                if clad == "remove":
+                    continue
+                tt = tcl if tcl is not None else t
+                new.append(plain(it, tt) if clad == "keep" else _replaced(it, km, tt))
+                continue
+            if clad == "remove":
+                new.append(plain(it, (1 - g) * t))
+            elif clad == "keep":
+                new.append(plain(it, t + g * ((tcl if tcl is not None else t) - t)))
+            else:
+                tt = tcl if tcl is not None else t
+                half = 0.5 * (1 - g) * t
+                new.extend([plain(it, half), _replaced(it, km, g * tt), plain(it, half)])
+        return new
+
+    out.stack = walk(out.stack)
+    return out
+
+
+def _taper_rings(s: Structure, a_um, Lt_um, alpha_w, lc, lcl, disp):
+    """Local 1D solves across the taper: TAPER_SAMPLES rings between r = a and a + Lt, each solved at its
+    midpoint radius. Returns [{r0_nm, r1_nm, lam, N, wim, tau_ps}]."""
+    out = []
+    for k in range(TAPER_SAMPLES):
+        r0 = a_um + Lt_um * k / TAPER_SAMPLES
+        r1 = a_um + Lt_um * (k + 1) / TAPER_SAMPLES
+        rm = 0.5 * (r0 + r1)
+
+        def g_of(L, rm=rm):
+            t = taper_of(L)
+            return taper_fraction(t[1], (rm - a_um) / t[0]) if t else 1.0
+        sk = local_structure(s, g_of)
+        if alpha_w:
+            for f in sk.flatten():
+                if f.layer.is_active:
+                    f.layer.absorption = float(f.layer.absorption or 0.0) + alpha_w
+        mk = laser.Model(sk)
+        guess = out[-1]["lamc"] if out else complex(lc)
+        lk = _qnm(mk, guess)
+        if not np.isfinite(lk.real):
+            raise ValueError(f"Could not find the resonance of the local stack in the taper at r = {rm:.3g} µm.")
+        wk = _weights(mk, lk.real)
+        out.append({"r0_nm": r0 * 1e3, "r1_nm": r1 * 1e3, "lam": float(lk.real), "lamc": lk,
+                    "N": wk["nng"] if disp != "hadley" else wk["n2"], "wim": -float(np.imag(1 / lk)),
+                    "tau_ps": _tau_ps(lk)})
+    for g in out:
+        g.pop("lamc")
+    return out
+
+
+def _graded_operator(a_nm, rings, lc, lcl, Nc, Ncl, l, h, M):
+    """Finite-difference form of the lateral effective-frequency equation for azimuthal order l,
+        (1/r)(r Phi')' - l^2 Phi / r^2 + k0^2 nu(r, lambda) Phi = 0,   nu = N(r) (1 - lambda^2 / lambda(r)^2),
+    which is LINEAR in mu = (2 pi / lambda)^2:  -(1/r)(r Phi')' + l^2 Phi / r^2 + (2 pi)^2 N / lambda(r)^2 Phi
+    = mu N Phi. Cell-centered grid r_j = (j + 1/2) h (regular at r = 0 for every l), Phi = 0 at r = M h.
+    rings: [(r_out_nm, N, lambda_nm)] of the taper sub-rings beyond a. Returns the symmetric tridiagonal
+    (diag, off) of B^-1/2 A B^-1/2 and B^-1/2 (to recover Phi)."""
+    r = (np.arange(M) + 0.5) * h
+    rm = r - 0.5 * h                         # r_{j-1/2}; 0 at j = 0
+    rp = r + 0.5 * h                         # r_{j+1/2}
+    # finite volumes: N and N / lambda^2 averaged over each cell (area-weighted), so a region boundary that
+    # falls inside a cell is still placed exactly (second-order accurate across the steps of nu)
+    regions = [(0.0, a_nm, Nc, lc)]
+    r_in = a_nm
+    for (r_out, Nk, lk) in rings:
+        regions.append((r_in, r_out, Nk, lk))
+        r_in = r_out
+    regions.append((r_in, np.inf, Ncl, lcl))
+    area = rp ** 2 - rm ** 2
+    N = np.zeros(M)
+    P = np.zeros(M)                          # N / lambda^2
+    for (r0, r1, Nk, lk) in regions:
+        lo, hi = np.maximum(rm, r0), np.minimum(rp, r1)
+        f = np.where(hi > lo, (hi ** 2 - lo ** 2), 0.0) / area
+        N += f * Nk
+        P += f * Nk / lk ** 2
+    inside = r < a_nm
+    A_d = (rp + rm) / h ** 2 + l * l / r + r * (2 * np.pi) ** 2 * P
+    A_o = -rp[:-1] / h ** 2
+    Bm = 1 / np.sqrt(r * N)
+    return A_d * Bm ** 2, A_o * Bm[:-1] * Bm[1:], Bm, r, N, inside
+
+
+def _graded_grid(a_nm, Lt_nm, lc, lcl, Nc, Ncl, cap=1600):
+    """Uniform grid (h, M). The domain reaches 10 decay lengths beyond the taper for the most weakly bound mode of
+    the abrupt step with the same core and cladding (w from the exact step solver), so even a mode near cutoff
+    is not squeezed by the outer boundary; the cells resolve the fastest lateral oscillation in the core."""
+    k0 = 2 * np.pi / lcl
+    kmax = k0 * np.sqrt(max(Nc * (1 - lcl ** 2 / lc ** 2), 1e-30))      # largest lateral wavenumber in the core
+    step = _lp_modes_region(a_nm, lc, lcl, Nc, Ncl, 16)
+    w_min = min([t[4] for t in step if t[4] > 0], default=0.0)
+    gam = (2 * np.pi / lc) * np.sqrt(max(Ncl * (lc ** 2 / lcl ** 2 - 1), 1e-30))   # decay, well-bound mode
+    dec = max(8.0 / gam, (10.0 * a_nm / w_min) if w_min > 0 else 0.0, 1500.0)
+    R = a_nm + Lt_nm + min(dec, 40 * (a_nm + Lt_nm) + 20000.0)
+    h = min(0.08 / kmax, a_nm / 40.0)
+    M = int(min(max(np.ceil(R / h), 240), cap))
+    return R / M, M
+
+
+def _graded_modes(a_nm, Lt_nm, rings, lc, lcl, Nc, Ncl, max_modes=12, vectors=True):
+    """LP modes of the graded profile: [(l, m, lambda, r_nm, Phi, N, inside)] longest wavelength first."""
+    h, M = _graded_grid(a_nm, Lt_nm, lc, lcl, Nc, Ncl, cap=1600 if vectors else 1000)
+    mu_lo, mu_hi = (2 * np.pi / lc) ** 2, (2 * np.pi / lcl) ** 2
+    found = []
+    for l in range(0, 200):
+        d, o, Bm, r, N, inside = _graded_operator(a_nm, rings, lc, lcl, Nc, Ncl, l, h, M)
+        C = np.diag(d) + np.diag(o, 1) + np.diag(o, -1)
+        if vectors:
+            mu, Y = np.linalg.eigh(C)
+        else:
+            mu, Y = np.linalg.eigvalsh(C), None
+        sel = np.where((mu < mu_hi) & (mu > mu_lo * (1 - 1e-12)))[0]
+        if not len(sel):
+            break
+        if len(found) >= max_modes and 2 * np.pi / np.sqrt(mu[sel[0]]) < sorted((f[2] for f in found), reverse=True)[max_modes - 1]:
+            break
+        for m, i in enumerate(sel, 1):
+            lam_m = 2 * np.pi / np.sqrt(mu[i])
+            phi = (Bm * Y[:, i]) if vectors else None
+            found.append((l, m, float(lam_m), r, phi, N, inside))
+    found.sort(key=lambda t: -t[2])
+    return found[:max_modes]
+
+
 # ---------------------------------------------------------------------------------------- 1D region solves
 def _weights(model: laser.Model, lam):
     """|E|^2-weighted <n^2>, <n n_g> and <n> over the stack layers at real wavelength lam (cold cavity).
@@ -450,25 +642,63 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
             res["gth_core"] = float(th.gain)
         except Exception as e:                                    # modes still stand without thresholds
             warns.append(f"Core threshold not found: {e}")
-    modes = _lp_modes_region(a_nm, lc, lcl, Nc, Ncl, max_modes=max_modes)
-    r_max = max(2.0 * D / 2, D / 2 + 3.0)
     wim_cl = -float(np.imag(1 / lcl0))                            # proportional to Im(omega_clad) (<0 = decay)
-    for (l, m, lam_m, u, w) in modes:
-        Pc, Pcl = lp_power(l, u, w)
-        gl = Pc / (Pc + Pcl)
-        gw = Nc * Pc / (Nc * Pc + Ncl * Pcl)
-        r, I = radial_profile(l, u, w, D / 2, r_max)
-        mode = {"l": l, "m": m, "name": f"LP{l}{m}", "lambda": lam_m, "u": u, "w": w, "b": w ** 2 / (u ** 2 + w ** 2),
-                "gamma_lat": gl, "degeneracy": 2 if l == 0 else 4, "r_um": r, "I": I}
-        # cold-cavity lifetime of this lateral mode: its decay rate is the field-weighted mean of the core and
-        # cladding stack rates (same first-order effective-frequency weighting as the threshold condition)
-        rc, rcl = 1 / res["tau_core_ps"], 1 / res["tau_clad_ps"]          # 1/inf = 0 for a lossless stack
-        rate = gw * rc + (1 - gw) * rcl
-        mode["gamma_w"] = gw
-        mode["tau_ps"] = float(1 / rate) if rate > 0 else float("inf")
-        if th is not None:
-            mode["gth"] = _mode_threshold(mc, th, gw, wim_cl)
-        res["modes"].append(mode)
+    rc, rcl = 1 / res["tau_core_ps"], 1 / res["tau_clad_ps"]      # 1/inf = 0 for a lossless stack
+    tapered = [(p, L, taper_of(L)) for p, L in marked if taper_of(L)]
+    for p, L in marked:
+        t = (L.aperture or {}).get("taper") or {}
+        if float(t.get("length_um") or 0) > 0 and not taper_of(L):
+            warns.append(f"The taper of '{p}' is ignored: a taper needs the layer as entered inside the aperture.")
+    if tapered:
+        Lt_um = max(t[0] for _, _, t in tapered)
+        rings = _taper_rings(s, D / 2, Lt_um, alpha_w, lc, lcl, disp)
+        res["taper"] = {"length_um": Lt_um, "layers": [{"path": p, "length_um": t[0], "profile": t[1]} for p, L, t in tapered],
+                        "r_um": [0.5 * (g["r0_nm"] + g["r1_nm"]) * 1e-3 for g in rings],
+                        "lambda": [g["lam"] for g in rings], "N": [g["N"] for g in rings],
+                        "dn_eff": [float(n_core - np.sqrt(max(n_core ** 2 + g["N"] * (1 - lc ** 2 / g["lam"] ** 2), 0.0)))
+                                   for g in rings]}
+        r_max = max(D, D / 2 + Lt_um + 3.0)
+        gm = _graded_modes(a_nm, Lt_um * 1e3, [(g["r1_nm"], g["N"], g["lam"]) for g in rings], lc, lcl, Nc, Ncl,
+                           max_modes=max_modes)
+        edges = np.array([g["r1_nm"] for g in rings])
+        wim_reg = np.array([-float(np.imag(1 / lc0))] + [g["wim"] for g in rings] + [wim_cl])
+        rate_reg = np.array([rc] + [1 / g["tau_ps"] for g in rings] + [rcl])
+        for (l, m, lam_m, r, phi, N, inside) in gm:
+            reg = np.where(inside, 0, 1 + np.searchsorted(edges, r, side="right"))
+            w2 = phi ** 2 * r                                       # power per cell (uniform grid)
+            wn = N * w2
+            gl = float(w2[inside].sum() / w2.sum())
+            gw = float(wn[inside].sum() / wn.sum())
+            out = ~inside
+            wim_out = float((wn[out] * wim_reg[reg[out]]).sum() / wn[out].sum()) if wn[out].sum() > 0 else wim_cl
+            rate = float((wn * rate_reg[reg]).sum() / wn.sum())
+            rr = np.linspace(0, r_max, 241)
+            I = np.interp(rr * 1e3, r, phi ** 2, right=0.0)
+            I = I / I.max()
+            mode = {"l": l, "m": m, "name": f"LP{l}{m}", "lambda": lam_m, "u": None, "w": None, "b": None,
+                    "gamma_lat": gl, "degeneracy": 2 if l == 0 else 4, "r_um": rr, "I": I,
+                    "gamma_w": gw, "tau_ps": float(1 / rate) if rate > 0 else float("inf")}
+            if th is not None:
+                mode["gth"] = _mode_threshold(mc, th, gw, wim_out)
+            res["modes"].append(mode)
+    else:
+        modes = _lp_modes_region(a_nm, lc, lcl, Nc, Ncl, max_modes=max_modes)
+        r_max = max(2.0 * D / 2, D / 2 + 3.0)
+        for (l, m, lam_m, u, w) in modes:
+            Pc, Pcl = lp_power(l, u, w)
+            gl = Pc / (Pc + Pcl)
+            gw = Nc * Pc / (Nc * Pc + Ncl * Pcl)
+            r, I = radial_profile(l, u, w, D / 2, r_max)
+            mode = {"l": l, "m": m, "name": f"LP{l}{m}", "lambda": lam_m, "u": u, "w": w, "b": w ** 2 / (u ** 2 + w ** 2),
+                    "gamma_lat": gl, "degeneracy": 2 if l == 0 else 4, "r_um": r, "I": I}
+            # cold-cavity lifetime of this lateral mode: its decay rate is the field-weighted mean of the core and
+            # cladding stack rates (same first-order effective-frequency weighting as the threshold condition)
+            rate = gw * rc + (1 - gw) * rcl
+            mode["gamma_w"] = gw
+            mode["tau_ps"] = float(1 / rate) if rate > 0 else float("inf")
+            if th is not None:
+                mode["gth"] = _mode_threshold(mc, th, gw, wim_cl)
+            res["modes"].append(mode)
     if not res["modes"]:
         # LP01 has no cutoff, but for small V its decay constant w ~ 1.12 exp(-2/V^2) underflows: the mode is
         # spread over a region far larger than the aperture, i.e. no useful lateral confinement
@@ -486,7 +716,13 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
         names = list(curve_names or []) or [m["name"] for m in res["modes"][:8]] or ["LP01"]
         curves = {n: [] for n in names}
         for Dk in diameters:
-            got = {f"LP{l}{m}": lm for (l, m, lm, u, w) in _lp_modes_region(float(Dk) * 1e3 / 2, lc, lcl, Nc, Ncl, len(names) + 4)}
+            if tapered:                  # the taper keeps its length; its rings move out with the aperture edge
+                ak = float(Dk) * 1e3 / 2
+                rk = [(g["r1_nm"] - a_nm + ak, g["N"], g["lam"]) for g in rings]
+                got = {f"LP{l}{m}": lm for (l, m, lm, *_) in _graded_modes(ak, Lt_um * 1e3, rk, lc, lcl, Nc, Ncl,
+                                                                         len(names) + 4, vectors=False)}
+            else:
+                got = {f"LP{l}{m}": lm for (l, m, lm, u, w) in _lp_modes_region(float(Dk) * 1e3 / 2, lc, lcl, Nc, Ncl, len(names) + 4)}
             for n in names:
                 curves[n].append(got.get(n))
         res["vs_diameter"] = {"D_um": [float(x) for x in diameters], "lambda": curves}
