@@ -381,6 +381,21 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
     await p.evaluate(() => document.querySelector('#plot-ap-3d').previousElementSibling.querySelector('[data-pb="reset"]').click()); await idle(p, 300);
     const eye2 = await p.evaluate(() => document.getElementById("plot-ap-3d")._fullLayout.scene.camera.eye.x);
     ok(Math.abs(eye1 - 0.8 * eye0) < 1e-6 && Math.abs(eye2 - eye0) < 1e-6, "aperture", `3D zoom/reset buttons: eye ${eye0} → ${eye1} → ${eye2}`);
+    // the mouse wheel over the 3D plot scrolls the page
+    {
+      await p.locator("#plot-ap-3d").scrollIntoViewIfNeeded(); await sleep(200);
+      const b3 = await p.locator("#plot-ap-3d").boundingBox();
+      const sc = () => p.evaluate(() => { let e = document.getElementById("plot-ap-3d"); while (e && !(e.scrollHeight > e.clientHeight + 2 && /auto|scroll/.test(getComputedStyle(e).overflowY))) e = e.parentElement; return e ? e.scrollTop : document.scrollingElement.scrollTop; });
+      await p.mouse.move(b3.x + b3.width / 2, b3.y + b3.height / 2);
+      const s0 = await sc(); await p.mouse.wheel(0, 250); await sleep(400); const s1 = await sc();
+      ok(Math.abs(s1 - s0) > 50, "aperture", `mouse wheel over the 3D plot did not scroll the page (${s0} → ${s1})`);
+    }
+    // 2D map: compact figure, color bar right beside the square map
+    ok(await p.evaluate(() => {
+      const g = document.getElementById("plot-ap-map"), L = g._fullLayout, cb = g.querySelector(".colorbar");
+      const plotRight = g.querySelector(".nsewdrag").getBoundingClientRect().right;
+      return L.width <= g.parentElement.clientWidth + 1 && cb && cb.getBoundingClientRect().left - plotRight < 30;
+    }), "aperture", "2D map: color bar not next to the map, or figure wider than the panel");
     ok(await p.evaluate(() => { const g = document.getElementById("plot-ap-radial"); return g._fullLayout.showlegend && g.data.every((t) => /<sub>/.test(t.name)); }), "aperture", "radial plot has no mode legend with subscripts");
     ok(await p.evaluate(() => document.getElementById("plot-ap-vsd")._fullLayout.showlegend), "aperture", "mode-versus-diameter plot has no legend");
     let cut = await p.evaluate(() => { const g = document.getElementById("plot-ap-cut"); return g.data && g.data[0].y; });
