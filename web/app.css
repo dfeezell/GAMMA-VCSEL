@@ -420,3 +420,4 @@ body.is-busy, body.is-busy * { cursor: progress !important; }
 
 /* aperture mode table: numbers on one line (the table scrolls sideways when the panel is narrow) */
 .ap-modes td.n { white-space: nowrap; }
+.ap-sub { margin: 10px 2px 2px; font-size: 13px; }

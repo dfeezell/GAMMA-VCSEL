@@ -369,6 +369,17 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
       await p.uncheck("#ap-mesa-on"); await idle(p, 600);
       ok(await p.evaluate(() => !AP.res.mesa && !AP.err && S.design.aperture.mesa && S.design.aperture.mesa.enabled === false && S.design.aperture.mesa.diameter_um === 8), "aperture", "mesa off did not restore the open cladding (or lost the mesa settings)");
     }
+    {
+      // optional full solver (aperture-edge loss): off by default, adds a per-mode table when ticked, off again
+      ok(await p.evaluate(() => !S.design.aperture.full_solver && !(AP.res && AP.res.full)), "aperture", "full solver should be off by default");
+      await p.fill("#ap-full-n", "1"); await p.check("#ap-full"); await idle(p, 2500);
+      for (let k = 0; k < 60 && !(await p.evaluate(() => AP.res && AP.res.full)); k++) await p.waitForTimeout(500);
+      const f = await p.evaluate(() => ({ e: AP.err, full: !!(AP.res && AP.res.full), m: AP.res && AP.res.modes[0] && { l: AP.res.modes[0].lambda_full, g: AP.res.modes[0].gth_full, g0: AP.res.modes[0].gth, a: AP.res.modes[0].alpha_edge },
+        tbl: /Full solution/.test(document.getElementById("ap-out").textContent), saved: S.design.aperture.full_solver === true && S.design.aperture.full_modes === 1 }));
+      ok(!f.e && f.full && f.m && f.m.l > 0 && f.m.g > 0 && Math.abs(f.m.g - f.m.g0) / f.m.g0 < 0.5 && f.tbl && f.saved, "aperture", `full solver: ${JSON.stringify(f)}`);
+      await p.uncheck("#ap-full"); await idle(p, 800);
+      ok(await p.evaluate(() => !S.design.aperture.full_solver && !(AP.res && AP.res.full) && !/Full solution/.test(document.getElementById("ap-out").textContent)), "aperture", "full solver off did not remove the full-solution table");
+    }
     ok(await p.evaluate(() => { const h = document.getElementById("ap-xsec"), svg = h && h.querySelector("svg"); return h.style.display !== "none" && svg && svg.querySelectorAll('polygon[stroke="#c92a2a"]').length >= 2 && /D = /.test(svg.textContent) && svg.querySelector("pattern#xsox"); }), "aperture", "cross-section missing, or no outlined aperture layer / diameter label");
     {
       // outside thickness: 0 is allowed (layer absent outside), and "same as inside" restores the default

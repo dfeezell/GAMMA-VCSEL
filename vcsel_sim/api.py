@@ -335,6 +335,8 @@ def aperture_analysis(design_json, options_json="{}"):
         from . import aperture
         s = _structure(design_json)
         o = json.loads(options_json or "{}")
+        if o.get("no_full") and s.aperture:
+            s.aperture = dict(s.aperture, full_solver=False)
         r = aperture.analyze(s, max_modes=int(o.get("max_modes", 12)),
                              with_threshold=bool(o.get("threshold", True)), diameters=o.get("diameters"),
                              curve_names=o.get("names"))

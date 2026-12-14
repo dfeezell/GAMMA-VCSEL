@@ -393,3 +393,55 @@ def test_antiguiding_aperture_inside_a_mesa_has_mesa_guided_modes():
     s.aperture["mesa"] = {"enabled": True, "diameter_um": 10.0, "etch_depth_um": 1e4, "fill": {"material": "Air"}}
     r = aperture.analyze(s, with_threshold=False)
     assert r["guiding"] == "anti-guiding" and r["modes"] and "mesa" in r["note"]
+
+
+# ------------------------------------------------------------------------------------------------ benchmark
+# P. Bienstman et al., "Comparison of optical VCSEL models on the simulation of oxide-confined devices,"
+# IEEE J. Quantum Electron. 37, 1618 (2001): Table I structure; Tables II and IV (fundamental mode).
+def _bienstman(pos=5, D=8.0):
+    def F(name, n, t, typ="undoped"):
+        return Layer(name=name, index_mode="fixed", n_real=n, thickness=t, thickness_unit="nm", layer_type=typ)
+    x = {1: 63.71, 2: 47.78, 3: 31.85, 4: 15.93, 5: 0.0}[pos]
+    ox = F("AlAs oxide", 2.95, 15.93)
+    ox.aperture = {"kind": "oxide", "clad_material": {"index_mode": "fixed", "n_real": 1.60, "n_imag": 0.0}}
+    st = [Group("top DBR", 24, [F("GaAs", 3.53, 69.49), F("AlGaAs", 3.08, 79.63)]),
+          F("GaAs", 3.53, 69.49), F("AlGaAs", 3.08, 63.71 - x), ox] + ([F("AlGaAs", 3.08, x)] if x > 0 else []) + [
+          F("GaAs", 3.53, 136.49), F("QW", 3.53, 5.0, "active"), F("GaAs", 3.53, 136.49),
+          Group("bot DBR", 29, [F("AlGaAs", 3.08, 79.63), F("GaAs", 3.53, 69.49)]), F("AlGaAs", 3.08, 79.63)]
+    s = Structure(design_wavelength=980.0, top=F("air", 1.0, 0), substrate=F("GaAs", 3.53, 0), stack=st)
+    # QW outside the aperture: 3.53 - j0.01 (paper's convention) -> alpha = 4 pi 0.01 / lambda
+    s.aperture = {"enabled": True, "diameter_um": D, "clad_well_alpha": 4 * np.pi * 0.01 / 980e-7}
+    return s
+
+
+# effective-index models of the benchmark (Chalmers / EI / Torino LP wavelengths; EF thresholds)
+@pytest.mark.parametrize("D,lam_ei,g_ef", [(8, 980.057, 1184), (6, 979.831, 1196), (4, 979.315, 1245),
+                                           (2, 977.467, 1677), (1, 974.916, 6278)])
+def test_stage_a_reproduces_the_benchmark_effective_index_models(D, lam_ei, g_ef):
+    m = aperture.analyze(_bienstman(5, D))["modes"][0]
+    assert m["name"] == "LP01" and abs(m["lambda"] - lam_ei) < 0.045
+    assert m["gth"] == pytest.approx(g_ef, rel=0.05)
+
+
+# full-wave references: (lambda UI-NMM, g lower..upper over Torino LP, UI-NMM, Green, CAMFR)
+@pytest.mark.parametrize("pos,D,lam_ref,g_lo,g_hi", [(5, 4, 979.326, 1274, 1437), (5, 1, 974.924, 6818, 9925),
+                                                     (1, 8, 980.988, 2441, 2690)])
+def test_full_solver_lands_among_the_benchmark_full_wave_models(pos, D, lam_ref, g_lo, g_hi):
+    s = _bienstman(pos, D)
+    s.aperture.update(full_solver=True, full_modes=1)
+    r = aperture.analyze(s)
+    m = r["modes"][0]
+    assert r["full"]["modes"] == ["LP01"]
+    assert abs(m["lambda_full"] - lam_ref) < 0.03
+    assert g_lo <= m["gth_full"] <= g_hi
+    assert m["tau_full_ps"] < m["tau_ps"] and m["alpha_edge"] > 0       # the edge only adds loss
+
+
+def test_full_solver_approaches_stage_a_for_a_wide_aperture():
+    """At D = 16 µm the edge loss is small: the full solution must come back to the Stage A mode."""
+    s = _bienstman(5, 16.0)
+    s.aperture.update(full_solver=True, full_modes=1)
+    m = aperture.analyze(s)["modes"][0]
+    assert abs(m["lambda_full"] - m["lambda"]) < 2e-3
+    assert m["gth_full"] == pytest.approx(m["gth"], rel=5e-3)
+    assert m["tau_full_ps"] == pytest.approx(m["tau_ps"], rel=5e-3) and 0 < m["alpha_edge"] < 0.1
