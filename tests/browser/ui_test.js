@@ -345,6 +345,7 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
       ok(r.modes[0].name === "LP01" && r.dlambda > 0 && r.V > 0 && r.vs_diameter, "aperture", "oxide: missing LP01 / V / curves");
     }
     await checkArea(p, "aperture (oxide)", "#tab-aperture", "ap_oxide");
+    ok(await p.evaluate(() => { const h = document.getElementById("ap-xsec"), svg = h && h.querySelector("svg"); return h.style.display !== "none" && svg && svg.querySelectorAll('rect[stroke="#c92a2a"]').length >= 2 && /D = /.test(svg.textContent) && svg.querySelector("pattern#xsox"); }), "aperture", "cross-section missing, or no outlined aperture layer / diameter label");
     {
       // outside thickness: 0 is allowed (layer absent outside), and "same as inside" restores the default
       const thk = '#ap-layers input[data-k="clad_thickness_nm"]';

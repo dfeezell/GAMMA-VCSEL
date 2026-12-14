@@ -334,6 +334,41 @@ def radial_profile(l, u, w, a_um, r_max_um, points=241):
     return r, I / I.max()
 
 
+# ---------------------------------------------------------------------------------------- cross-section
+def cross_section(s: Structure) -> dict:
+    """Data for the schematic r-z cross-section: the expanded stack top to bottom (a graded layer's sub-layers
+    merged back into one row), each row with its thickness, material and, for an aperture layer, the resolved
+    rule (what it is inside and outside). Drawing only: nothing here is used by the solver."""
+    lam = s.design_wavelength
+    rows, z = [], 0.0
+    for f in s.flatten():
+        src = f.src
+        if rows and f.source is not None and rows[-1].get("_src") == id(f.source):     # graded layer: one row
+            rows[-1]["t"] += f.thickness_nm
+            z += f.thickness_nm
+            continue
+        r = {"node": f.node, "path": f.path, "name": src.name, "material": src.material, "x": src.x, "y": src.y,
+             "layer_type": src.layer_type, "color": src.color, "index_mode": src.index_mode,
+             "top_group": f.top_group, "t": f.thickness_nm, "z0": z}
+        if f.source is not None:
+            r["_src"], r["graded"] = id(f.source), True
+        if src.aperture:
+            core, clad, cm, km, tcl = layer_rule(src)
+            r["ap"] = {"kind": src.aperture.get("kind", "custom"), "core": core, "clad": clad,
+                       "core_material": cm, "clad_material": km,
+                       "t_clad": (0.0 if clad == "remove" else (tcl if tcl is not None else f.thickness_nm)),
+                       "t_core": (0.0 if core == "remove" else f.thickness_nm)}
+        rows.append(r)
+        z += f.thickness_nm
+    del lam
+    for r in rows:
+        r.pop("_src", None)
+    return {"rows": rows, "top": {"name": s.top.name, "material": s.top.material},
+            "substrate": {"name": s.substrate.name, "material": s.substrate.material,
+                          "x": s.substrate.x, "y": s.substrate.y, "color": s.substrate.color,
+                          "layer_type": s.substrate.layer_type}}
+
+
 # ---------------------------------------------------------------------------------------- main entry
 def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, curve_names=None) -> dict:
     """Full Stage A report. diameters: optional list (µm) for the mode-wavelength-versus-diameter curves

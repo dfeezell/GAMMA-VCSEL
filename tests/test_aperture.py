@@ -260,3 +260,17 @@ def test_mode_lifetime_is_weighted_mean_of_stack_rates_and_drops_with_clad_loss(
     assert r1["tau_clad_ps"] < tcl
     for m0, m1 in zip(r0["modes"], r1["modes"]):
         assert m1["tau_ps"] < m0["tau_ps"]
+
+
+def test_cross_section_rows_follow_the_stack_and_the_rule():
+    s = _850_with_oxide()
+    xs = aperture.cross_section(s)
+    rows = xs["rows"]
+    assert sum(r["t"] for r in rows) == pytest.approx(sum(f.thickness_nm for f in s.flatten()))
+    ap = [r for r in rows if "ap" in r]
+    assert len(ap) == 2 and all(r["ap"]["clad"] == "replace" and r["ap"]["clad_material"]["material"] == "AlOx" for r in ap)
+    assert all(r["ap"]["t_clad"] == pytest.approx(r["t"]) and r["ap"]["t_core"] == pytest.approx(r["t"]) for r in ap)
+    for r in s.flatten():
+        if r.src.aperture:
+            r.src.aperture = {"kind": "tj_etched"}
+    assert all(r["ap"]["t_clad"] == 0 for r in aperture.cross_section(s)["rows"] if "ap" in r)

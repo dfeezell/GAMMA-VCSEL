@@ -320,6 +320,15 @@ def longitudinal_modes(design_json, options_json="{}"):
         return fail(e)
 
 
+def aperture_cross_section(design_json):
+    """Rows of the schematic aperture cross-section (drawing only)."""
+    try:
+        from . import aperture
+        return ok(aperture.cross_section(_structure(design_json)))
+    except Exception as e:
+        return fail(e)
+
+
 def aperture_analysis(design_json, options_json="{}"):
     """Phase 2 Stage A: core / cladding resonances, effective-index step, guiding flag and LP modes."""
     try:
