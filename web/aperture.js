@@ -410,7 +410,19 @@ function apCSV() {
    group. The stack is built from the substrate up, separately inside and outside the aperture, so a layer that
    is thinner or absent outside makes every layer above it step down there (regrowth follows the step). */
 const AP_XS_NEAR = 5;                                    // layers drawn one by one on each side of an aperture layer
-function apXsH(t) { return t <= 0 ? 0 : Math.max(12, Math.min(46, 10 + 22 * Math.sqrt(t / 50))); }
+// rows drawn one by one keep their true relative thicknesses (so the standing wave beside them is not distorted);
+// only layers thinner than AP_XS_MINH pixels are drawn at that height
+const AP_XS_MINH = 14;
+function apXsH(t, k) { return t <= 0 ? 0 : Math.max(AP_XS_MINH, t * k); }
+function apXsWrap(t, n) {
+  const out = [];
+  for (const part of t.split("|")) {
+    let line = "";
+    for (const w of part.split(" ")) { if (line && (line + " " + w).length > n) { out.push(line); line = w; } else line = line ? line + " " + w : w; }
+    if (line) out.push(line);
+  }
+  return out;
+}
 function apXsMatColor(spec, row) {
   if (!spec) return layerColor(row);
   if (spec.index_mode === "fixed") return "#ced4da";
@@ -427,11 +439,13 @@ function apXsMatName(spec) {
 function apXsItems(xs) {
   const rows = xs.rows, n = rows.length, apIdx = rows.map((r, i) => (r.ap ? i : -1)).filter((i) => i >= 0);
   const near = rows.map((r, i) => apIdx.some((j) => Math.abs(i - j) <= AP_XS_NEAR));
+  const tNear = rows.reduce((s, r, i) => s + (near[i] ? r.t : 0), 0);
+  const k = Math.min(3, Math.max(0.15, 560 / Math.max(tNear, 1)));          // px per nm for those rows
   const items = [];
   for (let i = 0; i < n;) {
     if (near[i]) {
       const r = rows[i], ap = r.ap;
-      const hIn = ap ? apXsH(ap.t_core) : apXsH(r.t), hOut = ap ? (ap.t_clad === r.t ? apXsH(r.t) : apXsH(r.t) * ap.t_clad / r.t) : apXsH(r.t);
+      const hIn = ap ? apXsH(ap.t_core, k) : apXsH(r.t, k), hOut = ap ? (ap.t_clad === r.t ? apXsH(r.t, k) : apXsH(r.t, k) * ap.t_clad / r.t) : apXsH(r.t, k);
       items.push({ kind: "row", rows: [r], t: r.t, hIn, hOut }); i++; continue;
     }
     // far away: one block per run of rows with the same top-level group (top-level layers form their own runs)
@@ -441,17 +455,20 @@ function apXsItems(xs) {
     let label;
     if (g) label = `${g}${near[i - 1] || near[j] ? " (part)" : ""}`;
     else label = run.length === 1 ? run[0].name : `${run.length} layers`;
-    items.push({ kind: "block", rows: run, label, t, hIn: 30, hOut: 30, names: run.length > 1 && !g ? [...new Set(run.map((r) => r.name))].join(", ") : "" });
+    items.push({ kind: "block", rows: run, label, t, hIn: 18, hOut: 18, names: run.length > 1 && !g ? [...new Set(run.map((r) => r.name))].join(", ") : "" });
     i = j;
   }
   return items;
 }
 function apXsSVG(xs, D, opts = {}) {
-  const W = Math.max(940, opts.width || 940), labW = 290, swW = opts.field ? 80 : 0, padR = 250;
+  // laid out for the panel width (at least 720 px; a narrower panel scales the drawing down instead of cutting it)
+  const W = Math.max(720, opts.width || 940), labW = Math.round(Math.min(290, Math.max(180, 0.27 * W))), swW = opts.field ? 70 : 0,
+    padR = Math.round(Math.min(240, Math.max(150, 0.19 * W)));
+  const maxLab = Math.max(14, Math.floor((labW - 70) / 6.3)), noteChars = Math.max(16, Math.floor((padR - 16) / 6.2));
   const x0 = labW, x1 = W - padR - swW, a = D / 2, R = a + Math.max(0.6 * a, 2), xn = x1 + swW;   // xn: notes column
   const X = (r) => x0 + (x1 - x0) * (r + R) / (2 * R);
   const items = apXsItems(xs);
-  const topH = 22, subH = 26, headH = 26, dimH = 34;
+  const topH = 22, subH = 26, headH = 40, dimH = 34;
   // heights inside / outside from the substrate up
   const totIn = items.reduce((s, it) => s + it.hIn, 0), totOut = items.reduce((s, it) => s + it.hOut, 0);
   const tot = Math.max(totIn, totOut), yBot = headH + topH + tot, H = yBot + subH + dimH;
@@ -490,7 +507,7 @@ function apXsSVG(xs, D, opts = {}) {
     }
     // left label column
     const yl = it.yIn + it.hIn / 2 + 4, name = it.kind === "block" ? it.label : r.name;
-    const short = name.length > 34 ? name.slice(0, 33) + "…" : name;
+    const short = name.length > maxLab ? name.slice(0, maxLab - 1) + "…" : name;
     const tt = it.kind === "block" ? `${(it.t / 1000).toFixed(3)} µm` : `${fmt(r.t, 4)} nm`;
     if (it.hIn > 0) out.push(`<text x="${x0 - 8}" y="${yl}" text-anchor="end" font-size="11" fill="${ap ? "#c92a2a" : "#212529"}" font-weight="${ap ? 600 : 400}">${subSVG(short)} <tspan fill="#868e96" font-weight="400">${tt}</tspan>${tip(name)}</text>`);
     // right note for an aperture layer: what it is outside
@@ -498,7 +515,7 @@ function apXsSVG(xs, D, opts = {}) {
       const yr = (ap.clad === "remove" ? it.yOut : it.yOut + it.hOut / 2) + 4;
       const note = ap.core === "remove" ? `absent inside (layer only outside)|layers above step down inside`
         : ap.clad === "remove" ? "outside: absent|layers above step down" : ap.clad === "replace" ? `outside: ${apXsMatName(ap.clad_material)}, ${fmt(ap.t_clad, 4)} nm` : (ap.t_clad !== r.t ? `outside: ${fmt(ap.t_clad, 4)} nm` : "outside: as entered");
-      out.push(`<line x1="${x1}" y1="${yr - 4}" x2="${xn + 8}" y2="${yr - 4}" stroke="#c92a2a" stroke-width="0.8"/><text x="${xn + 11}" y="${yr}" font-size="11" fill="#c92a2a">${note.split("|").map((t, k) => `<tspan x="${xn + 11}" dy="${k ? 13 : 0}">${subSVG(t)}</tspan>`).join("")}</text>`);
+      out.push(`<line x1="${x1}" y1="${yr - 4}" x2="${xn + 8}" y2="${yr - 4}" stroke="#c92a2a" stroke-width="0.8"/><text x="${xn + 11}" y="${yr}" font-size="11" fill="#c92a2a">${apXsWrap(note, noteChars).map((t, k) => `<tspan x="${xn + 11}" dy="${k ? 13 : 0}">${subSVG(t)}</tspan>`).join("")}</text>`);
     }
   }
   // exit-medium surface outline (shows a step when the stack is thinner outside)
@@ -523,10 +540,11 @@ function apXsSVG(xs, D, opts = {}) {
     let d = "", pen = false;
     for (const p of pts) { if (!p) { pen = false; continue; } d += `${pen ? "L" : "M"}${p[0].toFixed(1)},${p[1].toFixed(1)}`; pen = true; }
     out.push(`<line x1="${sx0}" y1="${headH}" x2="${sx0}" y2="${yBot}" stroke="#ced4da"/><path d="${d}" fill="none" stroke="#d9480f" stroke-width="1.3"/>`,
-      `<text x="${sx0}" y="${headH - 6}" font-size="11" fill="#d9480f">|E|² (1D)</text>`);
+      `<text x="${sx0}" y="${headH - 4}" font-size="11" fill="#d9480f">|E|<tspan dy="-4" font-size="8">2</tspan><tspan dy="4"> (1D)</tspan></text>`);
   }
-  const title = `Cross-section through the aperture (schematic: true lateral scale, vertical scale stretched; far layers collapsed)`;
-  return `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" font-family="Inter, Segoe UI, Arial, sans-serif">
+  const title = `Aperture cross-section (schematic)`;
+  const size = opts.fit ? `width="100%" style="max-width:${W}px;height:auto;display:block"` : `width="${W}" height="${H}"`;
+  return `<svg xmlns="http://www.w3.org/2000/svg" ${size} viewBox="0 0 ${W} ${H}" font-family="Inter, Segoe UI, Arial, sans-serif">
 <defs><pattern id="xsox" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#868e96"/><line x1="0" y1="0" x2="0" y2="6" stroke="#495057" stroke-width="2"/></pattern>
 <pattern id="xsblk" width="10" height="10" patternUnits="userSpaceOnUse"><rect width="10" height="5" fill="#dee2e6"/><rect y="5" width="10" height="5" fill="#f1f3f5"/></pattern>
 <marker id="xsarr" viewBox="0 0 10 10" refX="5" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M0,1 L10,5 L0,9 z" fill="#2b8a3e"/></marker></defs>
@@ -541,9 +559,10 @@ function apXSec() {
   try { xs = call("aperture_cross_section", designJSON()); } catch (e) { host.style.display = "none"; return; }
   host.style.display = "";
   const showF = !!apEl("ap-xs-field")?.checked, field = showF && S.analysis && S.analysis.field;
-  const w = Math.max(560, (host.clientWidth || host.parentElement.clientWidth || 760) - 4);
-  AP.xsSVG = apXsSVG(xs, +a.diameter_um, { width: w, field });
-  host.querySelector(".ap-xs-fig") ? (host.querySelector(".ap-xs-fig").innerHTML = AP.xsSVG) : null;
+  const w = Math.max(320, (host.clientWidth || host.parentElement.clientWidth || 760) - 4);
+  AP.xsSVG = apXsSVG(xs, +a.diameter_um, { width: w, field });                // for export: fixed size
+  const fig = host.querySelector(".ap-xs-fig");
+  if (fig) fig.innerHTML = apXsSVG(xs, +a.diameter_um, { width: w, field, fit: true });
 }
 function apXsExport(fmtx) {
   if (!AP.xsSVG) return;
