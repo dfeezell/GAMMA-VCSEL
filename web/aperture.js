@@ -147,7 +147,8 @@ function apRun() {
   AP.res = null; AP.err = null;
   if (a && a.enabled && apLeaves().some((x) => x.L.aperture) && a.diameter_um > 0) {
     const D = +a.diameter_um, top = Math.max(2 * D, 10), Ds = [];
-    for (let k = 0; k < 24; k++) Ds.push(+(0.8 + (top - 0.8) * k / 23).toFixed(3));
+    // 64 diameters: fine enough to resolve the knee where a mode approaches cutoff (LP01: weak binding)
+    for (let k = 0; k < 64; k++) Ds.push(+(0.8 + (top - 0.8) * k / 63).toFixed(3));
     try { AP.res = call("aperture_analysis", designJSON(), JSON.stringify({ diameters: Ds })); }
     catch (e) { AP.err = e.message; }
     if (AP.res && AP.res.warnings && AP.res.warnings.length) toast(AP.res.warnings.join(" "), true, 9000);
@@ -251,6 +252,10 @@ function ap3D(r) {
     { type: "scatter3d", mode: "lines", x: ring.map((t) => a * Math.cos(t)), y: ring.map((t) => a * Math.sin(t)), z: ring.map(() => 0), line: { color: "#c92a2a", width: 4, dash: "dash" }, hoverinfo: "skip", showlegend: false }],
     { font: PLOT_FONT, margin: { l: 0, r: 0, t: 30, b: 0 }, title: { text: `LP<sub>${m.l}${m.m}</sub> |E|², 3D view`, font: { size: 13 }, x: 0.01, xanchor: "left" },
       scene: { xaxis: ax("x (µm)"), yaxis: ax("y (µm)"), zaxis: Object.assign(ax("|E|²"), { range: [0, 1.05] }), aspectmode: "manual", aspectratio: { x: 1, y: 1, z: 0.6 }, camera: { eye: { x: 1.5, y: -1.5, z: 1.0 } } } }, Object.assign({}, PLOT_CONFIG, { scrollZoom: false }));
+  if (!el._apWheel) {   // stop the wheel before it reaches the 3D scene (which would swallow it): the page scrolls
+    el._apWheel = true;
+    el.addEventListener("wheel", (e) => e.stopPropagation(), { capture: true });
+  }
   el._cam0 = { eye: { x: 1.5, y: -1.5, z: 1.0 }, center: { x: 0, y: 0, z: 0 }, up: { x: 0, y: 0, z: 1 } };
   const bar = el.previousElementSibling;
   if (bar && bar.classList.contains("plot-bar") && !bar.classList.contains("p3d")) {
@@ -306,11 +311,21 @@ function apMap(r) {
   if (!r || !r.modes || !r.modes.length) return;
   const m = apMode(r), a = r.diameter_um / 2;
   const R = apHalfWidth(r, m), { xs, z } = apGrid(m, R, 121), L = apCutLine(R);
-  Plotly.react(el, [{ type: "heatmap", x: xs, y: xs, z, colorscale: "Viridis", zmin: 0, zmax: 1, colorbar: { title: { text: "|E|²", side: "right" }, thickness: 12, len: 0.9 }, hovertemplate: "x = %{x:.2f} µm<br>y = %{y:.2f} µm<br>|E|² = %{z:.3f}<extra></extra>" }],
-    { font: PLOT_FONT, margin: { l: 64, r: 20, t: 30, b: 50 }, title: { text: `LP<sub>${m.l}${m.m}</sub> near field at the aperture (λ = ${fmt(m.lambda, 7)} nm)`, font: { size: 13 }, x: 0.01, xanchor: "left" },
+  // compact figure: a square map with the color bar right beside it and the title centered above it;
+  // the figure is only as wide as that (centered in the panel), so an exported image has no empty margins
+  const W = el.parentElement.clientWidth || 600, H = el.clientHeight || 380;
+  const mg = { l: 64, r: 74, t: 34, b: 50 }, side = Math.max(120, Math.min(H - mg.t - mg.b, W - mg.l - mg.r - 4));
+  el._apW = W;
+  Plotly.react(el, [{ type: "heatmap", x: xs, y: xs, z, colorscale: "Viridis", zmin: 0, zmax: 1, colorbar: { title: { text: "|E|²", side: "right" }, thickness: 12, len: 1, x: 1.03, xanchor: "left", xpad: 0 }, hovertemplate: "x = %{x:.2f} µm<br>y = %{y:.2f} µm<br>|E|² = %{z:.3f}<extra></extra>" }],
+    { font: PLOT_FONT, autosize: false, width: mg.l + side + mg.r, height: H, margin: mg,
+      title: { text: `LP<sub>${m.l}${m.m}</sub> near field (λ = ${fmt(m.lambda, 7)} nm)`, font: { size: 13 }, x: 0.5, xanchor: "center", xref: "paper" },
       xaxis: apAx("x (µm)", { constrain: "domain" }), yaxis: apAx("y (µm)", { scaleanchor: "x", scaleratio: 1, constrain: "domain" }),
       shapes: [{ type: "circle", xref: "x", yref: "y", x0: -a, x1: a, y0: -a, y1: a, line: { color: "#fff", width: 1.5, dash: "dash" } },
         { type: "line", xref: "x", yref: "y", x0: L.x0, y0: L.y0, x1: L.x1, y1: L.y1, line: { color: "#ff6b6b", width: 2 } }] }, PLOT_CONFIG);
+  if (!el._apRO) {      // the figure has a fixed size: redraw it when the panel width changes
+    el._apRO = new ResizeObserver(() => { const w = el.parentElement.clientWidth; if (AP.res && el.data && Math.abs(w - (el._apW || 0)) > 4) apMap(AP.res); });
+    el._apRO.observe(el.parentElement);
+  }
   // (re)bind every time: Plotly.purge, used when the plots are hidden, drops the handlers
   if (el.removeAllListeners) el.removeAllListeners("plotly_click");
   {

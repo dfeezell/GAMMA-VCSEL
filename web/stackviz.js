@@ -419,7 +419,7 @@ function addPlotBar(el) {
         if (off && el._last) plotQueue(el, () => Plotly.react(el, el._last.data, JSON.parse(el._last.layout), el._last.config));
       });
     } else {
-      Plotly.downloadImage(el, { format: k, width: el.clientWidth, height: el.clientHeight, scale: k === "png" ? 4 : 1,
+      Plotly.downloadImage(el, { format: k, width: el._fullLayout?.width || el.clientWidth, height: el._fullLayout?.height || el.clientHeight, scale: k === "png" ? 4 : 1,
         filename: `${(S.design?.name || "vcsel").replace(/[^\w.-]+/g, "_")}_${el.id.replace("plot-", "")}` });
     }
   });
