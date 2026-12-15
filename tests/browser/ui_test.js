@@ -373,7 +373,13 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
     {
       // optional full solver (aperture-edge loss): off by default, adds a per-mode table when ticked, off again
       ok(await p.evaluate(() => !S.design.aperture.full_solver && !(AP.res && AP.res.full)), "aperture", "full solver should be off by default");
-      await p.fill("#ap-full-n", "1"); await p.check("#ap-full"); await idle(p, 1500);
+      await p.evaluate(() => { window.__apr = AP.res; });
+      await p.fill("#ap-full-n", "1"); await p.press("#ap-full-n", "Enter"); await p.check("#ap-full"); await idle(p, 1500);
+      ok(await p.evaluate(() => AP.res === window.__apr), "aperture", "changing the full-solver settings must not re-run Stage A");
+      { await p.evaluate(() => { window.__an1 = S.analysis; }); const d0 = await p.inputValue("#ap-d");
+        await p.fill("#ap-d", String(+d0 + 1)); await p.press("#ap-d", "Enter"); await idle(p, 1200);
+        ok(await p.evaluate(() => S.analysis === window.__an1 && !!AP.res), "aperture", "an aperture edit must re-solve the aperture only, not the 1D analysis");
+        await p.fill("#ap-d", d0); await p.press("#ap-d", "Enter"); await idle(p, 1200); }
       ok(await p.evaluate(() => !(AP.res && AP.res.full) && !AP.full && !!document.getElementById("ap-full-run")), "aperture", "ticking Full solver must not start a solve, only offer the Run button");
       await p.click("#ap-full-go"); await idle(p, 1000);
       for (let k = 0; k < 60 && !(await p.evaluate(() => AP.res && AP.res.full)); k++) await p.waitForTimeout(500);
