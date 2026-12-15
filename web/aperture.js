@@ -22,7 +22,6 @@ const AP_ACT = [["keep", "as entered"], ["remove", "absent"], ["replace", "repla
 const AP_COLORS = ["#d9480f", "#1c7ed6", "#37b24d", "#7048e8", "#f59f00", "#0ca678", "#e64980", "#495057", "#74b816", "#1098ad", "#ae3ec9", "#f76707"];
 
 function initApertureTab() {
-  apEl("ap-full").addEventListener("change", () => { AP.fullAsk = apEl("ap-full").checked; });
   apEl("ap-full-go").addEventListener("click", () => { if (AP.res && AP.res.modes && AP.res.modes.length) apFull(AP.gen); else toast("No modes to solve: run Stage A first (check the aperture settings).", true, 6000); });
   ["ap-on", "ap-d", "ap-disp", "ap-wa", "ap-full", "ap-full-n", "ap-mesa-on", "ap-mesa-d", "ap-mesa-dep"].forEach((id) => apEl(id).addEventListener("change", () => { apToDesign(); changed(); }));
   apEl("ap-mesa-fill").addEventListener("change", (e) => {
@@ -193,10 +192,7 @@ function apRun() {
   }
   apRender();
   if (AP.res && (AP.res.guiding === "guiding" || AP.res.mesa)) apCurves(gen);   // runs after the next paint (withBusy)
-  // the full solve can take a minute or more: it runs when the box is ticked or the Run button is pressed,
-  // not after every edit (the Stage A results update at once; the full table then offers a re-run)
-  if (AP.res && a.full_solver && AP.fullAsk && AP.res.modes && AP.res.modes.length) apFull(gen);
-  AP.fullAsk = false;
+  // the full solve (minutes for wide or mesa apertures) runs only when the Run full solver button is pressed
 }
 
 // optional full solve (aperture diffraction and scattering loss): a third call, after the results and curves
@@ -305,7 +301,7 @@ function apRender() {
     fm.forEach((m) => { const i = r.modes.indexOf(m); h += `<tr><td><span style="display:inline-block;width:12px;height:3px;background:${AP_COLORS[i % AP_COLORS.length]};vertical-align:middle;margin-right:6px"></span>LP<sub>${m.l}${m.m}</sub></td><td class="n">${f(m.lambda_full, 7)}</td><td class="n">${f(1000 * (m.lambda_full - m.lambda), 3)}</td><td class="n">${f(m.gth_full, 5)}</td><td class="n">${m.gth ? f(100 * (m.gth_full / m.gth - 1), 3) + " %" : "—"}</td><td class="n">${f(m.tau_full_ps, 4)}</td><td class="n">${m.alpha_edge != null && m.alpha_edge < 0.05 ? `<span title="Below the solver's resolution (${f(m.alpha_edge, 2)} cm⁻¹): no measurable edge loss">≈ 0</span>` : f(m.alpha_edge, 3)}</td></tr>`; });
     h += `</tbody></table></div><p class="note">Scalar eigenmode expansion of the whole cavity (no effective-index separation): ${F.basis} lateral modes on r ≤ ${f(F.R_um, 3)} µm plus an absorbing layer, solved in ${f(F.seconds, 2)} s. On the Bienstman et al. (2001) benchmark it lands among the full-wave models. Stage A thresholds miss this loss; it grows quickly as the aperture shrinks.</p>`;
   } else if (S.design.aperture.full_solver && r.modes && r.modes.length && AP.full) h += `<p class="note">Full solver running in the background (see the status next to the Full solver box); the page stays usable.</p>`;
-  else if (S.design.aperture.full_solver && r.modes && r.modes.length) h += `<p class="note">Not yet solved for this design: press <b>Run full solver</b> (next to the Full solver box above, or <button id="ap-full-run" class="btn">here</button>). It adds the aperture-edge loss for the first ${S.design.aperture.full_modes || 2} mode(s). It runs in the background (the page stays usable) and can take minutes for a wide, tapered or mesa aperture; it is not re-run automatically after an edit.</p>`;
+  else if (S.design.aperture.full_solver && r.modes && r.modes.length) h += `<p class="note">Not yet solved for this design: press <b>Run full solver</b> (next to the Full solver box above, or <button id="ap-full-run" class="btn">here</button>); it runs only when you press it. It adds the aperture-edge loss for the first ${S.design.aperture.full_modes || 2} mode(s). It runs in the background (the page stays usable) and can take minutes for a wide, tapered or mesa aperture; it is not re-run automatically after an edit.</p>`;
   out.innerHTML = h;
   apEl("ap-csv").addEventListener("click", apCSV);
   const fr = document.getElementById("ap-full-run");
