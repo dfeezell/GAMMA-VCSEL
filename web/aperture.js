@@ -35,6 +35,7 @@ function initApertureTab() {
   });
   apEl("ap-add").addEventListener("change", apAddLayer);
   apEl("ap-xs-field").addEventListener("change", apXSec);
+  apEl("ap-xs-modes").addEventListener("change", apXSec);
   apEl("ap-xs-png").addEventListener("click", () => apXsExport("png"));
   apEl("ap-xs-svg").addEventListener("click", () => apXsExport("svg"));
   new ResizeObserver(() => { const h = apEl("ap-xsec"), w = h.clientWidth; if (AP.xsSVG && Math.abs(w - (h._w || 0)) > 8) { h._w = w; apXSec(); } }).observe(apEl("ap-xsec"));
@@ -200,16 +201,37 @@ function apRun() {
 
 // optional full solve (aperture diffraction and scattering loss): a third call, after the results and curves
 function apFull(gen) {
-  withBusy(() => {
-    if (gen !== AP.gen || !AP.res) return;
-    let r = null;
-    try { r = call("aperture_analysis", designJSON(), "{}"); } catch (e) { toast(`Full solver: ${e.message}`, true, 9000); return; }
-    if (gen !== AP.gen || !AP.res || !r) return;
-    for (const k of ["full"]) AP.res[k] = r[k];
+  if (!AP.res || !AP.res.modes || !AP.res.modes.length) return;
+  if (AP.full) bgCancel();                                  // a new run replaces one still going
+  const run = { gen, t0: Date.now(), stage: "starting" };
+  AP.full = run;
+  const tick = () => {
+    const el = document.getElementById("ap-full-status");
+    if (!el || AP.full !== run) return;
+    const t = Math.round((Date.now() - run.t0) / 1000);
+    el.innerHTML = `<span class="spin"></span> ${run.stage === "loading" ? "starting the background engine" : "solving"}… ${t} s <button class="btn" id="ap-full-cancel">Cancel</button>`;
+    document.getElementById("ap-full-cancel").onclick = () => { bgCancel(); };
+  };
+  run.timer = setInterval(tick, 1000); tick();
+  const done = (msg) => {
+    clearInterval(run.timer);
+    if (AP.full === run) AP.full = null;
+    const el = document.getElementById("ap-full-status"); if (el && !AP.full) el.innerHTML = msg || "";
+  };
+  bgCall("aperture_analysis", [designJSON(), "{}"], (st) => { run.stage = st; tick(); }).then((r) => {
+    const secs = Math.round((Date.now() - run.t0) / 1000);
+    if (AP.full !== run) return;
+    if (gen !== AP.gen || !AP.res) { done("The design changed while solving: press Run full solver again."); return; }
+    AP.res.full = r.full;
     (r.modes || []).forEach((m, i) => { const t = AP.res.modes[i]; if (t && t.name === m.name) for (const k of ["lambda_full", "gth_full", "tau_full_ps", "alpha_edge"]) if (m[k] != null) t[k] = m[k]; });
     const extra = (r.warnings || []).filter((w) => /full/i.test(w)); if (extra.length) toast(extra.join(" "), true, 9000);
+    done(`Done in ${secs} s.`);
     apRender();
-  }, "Full solver: aperture loss…");
+  }).catch((e) => {
+    if (AP.full !== run) return;
+    done(e.message === "cancelled" ? "Cancelled." : "");
+    if (e.message !== "cancelled") toast(`Full solver: ${e.message}`, true, 9000);
+  });
 }
 
 // 64 diameters, geometrically spaced from 0.8 µm to 2D: dense at small D, where modes approach cutoff and
@@ -282,7 +304,8 @@ function apRender() {
     h += `<div class="ap-sub"><b>Full solution: aperture diffraction and scattering loss included</b></div><div class="table-scroll"><table class="t res-table ap-modes"><thead><tr><th>Mode</th><th class="r">λ (nm)</th><th class="r">Shift from Stage A (pm)</th><th class="r">Threshold g<sub>th</sub> (cm<sup>−1</sup>)</th><th class="r">Increase over Stage A</th><th class="r">Photon lifetime τ<sub>p</sub> (cold, ps)</th><th class="r" title="Extra modal loss from the aperture edge, in the same units as α_i + α_m: (1/τ_full − 1/τ_StageA) n_g / c">Aperture loss α<sub>ap</sub> (cm<sup>−1</sup>)</th></tr></thead><tbody>`;
     fm.forEach((m) => { const i = r.modes.indexOf(m); h += `<tr><td><span style="display:inline-block;width:12px;height:3px;background:${AP_COLORS[i % AP_COLORS.length]};vertical-align:middle;margin-right:6px"></span>LP<sub>${m.l}${m.m}</sub></td><td class="n">${f(m.lambda_full, 7)}</td><td class="n">${f(1000 * (m.lambda_full - m.lambda), 3)}</td><td class="n">${f(m.gth_full, 5)}</td><td class="n">${m.gth ? f(100 * (m.gth_full / m.gth - 1), 3) + " %" : "—"}</td><td class="n">${f(m.tau_full_ps, 4)}</td><td class="n">${m.alpha_edge != null && m.alpha_edge < 0.05 ? `<span title="Below the solver's resolution (${f(m.alpha_edge, 2)} cm⁻¹): no measurable edge loss">≈ 0</span>` : f(m.alpha_edge, 3)}</td></tr>`; });
     h += `</tbody></table></div><p class="note">Scalar eigenmode expansion of the whole cavity (no effective-index separation): ${F.basis} lateral modes on r ≤ ${f(F.R_um, 3)} µm plus an absorbing layer, solved in ${f(F.seconds, 2)} s. On the Bienstman et al. (2001) benchmark it lands among the full-wave models. Stage A thresholds miss this loss; it grows quickly as the aperture shrinks.</p>`;
-  } else if (S.design.aperture.full_solver && r.modes && r.modes.length) h += `<p class="note">Not yet solved for this design: press <b>Run full solver</b> (next to the Full solver box above, or <button id="ap-full-run" class="btn">here</button>). It adds the aperture-edge loss for the first ${S.design.aperture.full_modes || 2} mode(s). It can take a minute or more for a wide or tapered aperture, and the page waits meanwhile; it is not re-run automatically after an edit.</p>`;
+  } else if (S.design.aperture.full_solver && r.modes && r.modes.length && AP.full) h += `<p class="note">Full solver running in the background (see the status next to the Full solver box); the page stays usable.</p>`;
+  else if (S.design.aperture.full_solver && r.modes && r.modes.length) h += `<p class="note">Not yet solved for this design: press <b>Run full solver</b> (next to the Full solver box above, or <button id="ap-full-run" class="btn">here</button>). It adds the aperture-edge loss for the first ${S.design.aperture.full_modes || 2} mode(s). It runs in the background (the page stays usable) and can take minutes for a wide, tapered or mesa aperture; it is not re-run automatically after an edit.</p>`;
   out.innerHTML = h;
   apEl("ap-csv").addEventListener("click", apCSV);
   const fr = document.getElementById("ap-full-run");
@@ -561,6 +584,23 @@ function apXsSVG(xs, D, opts = {}) {
     padR = Math.round(Math.min(240, Math.max(150, 0.19 * W)));
   const maxLab = Math.max(14, Math.floor((labW - 70) / 6.3)), noteChars = Math.max(16, Math.floor((padR - 16) / 6.2));
   const items = apXsItems(xs);
+  // a mesa etch ending inside a collapsed block (typically the top DBR): split the block at the etch depth so
+  // the etched part gets its own bar and the wall is visible
+  if (opts.mesa) {
+    const dep = +opts.mesa.etch_depth_um * 1000;
+    let z = 0;
+    for (let k = 0; k < items.length; k++) {
+      const it = items[k], r0 = it.rows[0], ap = it.kind === "row" && r0.ap, tOut = it.kind === "block" ? it.t : ap ? ap.t_clad : r0.t;
+      if (!(tOut > 0) || !(it.hOut > 0)) continue;
+      if (it.kind === "block" && dep > z + 1e-6 && dep < z + tOut - 1e-6) {
+        const top = { ...it, t: dep - z, label: `${it.label} (etched part)` }, bot = { ...it, t: z + tOut - dep, label: `${it.label} (below the etch)` };
+        items.splice(k, 1, top, bot);
+        break;
+      }
+      if (dep <= z + tOut) break;
+      z += tOut;
+    }
+  }
   const Lmax = Math.max(0, ...items.map((it) => (it.kind === "row" && it.rows[0].ap && it.rows[0].ap.taper ? it.rows[0].ap.taper.length_um : 0)));
   // drawn half width: the aperture, its taper and some cladding; a mesa wall is drawn when it is near enough
   // to show at true scale (otherwise its position is written below the drawing)
@@ -570,7 +610,9 @@ function apXsSVG(xs, D, opts = {}) {
   if (mesaIn) R = Math.max(R, Rm + Math.max(0.12 * Rm, 1.5));
   const x0 = labW, x1 = W - padR - swW, xn = x1 + swW;   // xn: notes column
   const X = (r) => x0 + (x1 - x0) * (r + R) / (2 * R);
-  const topH = 22, subH = 26, headH = 40, dimH = opts.mesa ? 54 : 34;
+  const modes = (opts.modes || []).filter((m) => m.r_um && m.I && m.r_um.length > 1);
+  const bandH = modes.length ? 96 : 0, bandY = 30;                    // lateral-mode band above the layers
+  const topH = 22, subH = 26, headH = 40 + bandH, dimH = opts.mesa ? 54 : 34;
   // heights inside / outside from the substrate up
   const totIn = items.reduce((s, it) => s + it.hIn, 0), totOut = items.reduce((s, it) => s + it.hOut, 0);
   const tot = Math.max(totIn, totOut), yBot = headH + topH + tot, H = yBot + subH + dimH;
@@ -579,6 +621,25 @@ function apXsSVG(xs, D, opts = {}) {
   const out = [], tip = (s) => `<title>${esc(s)}</title>`;
   // extra: further attributes; one that sets the stroke replaces the default thin gray outline
   const rect = (xa, xb, y, h, fill, t, extra = "") => (h > 0 && xb > xa ? `<rect x="${xa.toFixed(1)}" y="${y.toFixed(1)}" width="${(xb - xa).toFixed(1)}" height="${h.toFixed(1)}" fill="${fill}" ${/stroke=/.test(extra) ? "" : 'stroke="#495057" stroke-width="0.6"'} ${extra}>${tip(t)}</rect>` : "");
+  // lateral modes |Phi(r)|^2 (phi = 0 cut, mirrored), each normalized to its peak, on the drawing's r scale
+  if (modes.length) {
+    const yb = bandY + bandH - 14, ht = bandH - 26;
+    out.push(`<line x1="${x0}" y1="${yb}" x2="${x1}" y2="${yb}" stroke="#adb5bd" stroke-width="0.8"/>`);
+    out.push(`<text x="${x0 - 8}" y="${yb - ht / 2 + 4}" text-anchor="end" font-size="11" fill="#495057">lateral |Φ(r)|² (Stage A)</text>`);
+    for (const xa of [-a, a]) out.push(`<line x1="${X(xa).toFixed(1)}" y1="${bandY}" x2="${X(xa).toFixed(1)}" y2="${yb}" stroke="#2b8a3e" stroke-width="0.8" stroke-dasharray="4 3"/>`);
+    if (opts.mesa && mesaIn) for (const xa of [-Rm, Rm]) out.push(`<line x1="${X(xa).toFixed(1)}" y1="${bandY}" x2="${X(xa).toFixed(1)}" y2="${yb}" stroke="#212529" stroke-width="0.8" stroke-dasharray="2 2"/>`);
+    modes.forEach((m, i) => {
+      const peak = Math.max(...m.I) || 1, pts = [];
+      for (let k = 0; k <= 240; k++) {
+        const x = -R + 2 * R * k / 240, r = Math.abs(x);
+        let I = 0;
+        if (r <= m.r_um[m.r_um.length - 1]) { let j = 1; while (j < m.r_um.length - 1 && m.r_um[j] < r) j++; const t = (r - m.r_um[j - 1]) / ((m.r_um[j] - m.r_um[j - 1]) || 1); I = m.I[j - 1] + t * (m.I[j] - m.I[j - 1]); }
+        pts.push(`${X(x).toFixed(1)},${(yb - ht * I / peak).toFixed(1)}`);
+      }
+      out.push(`<polyline points="${pts.join(" ")}" fill="none" stroke="${m.color}" stroke-width="1.6">${tip(m.name)}</polyline>`);
+      out.push(`<text x="${x1 + 6}" y="${bandY + 10 + 13 * i}" font-size="11" fill="${m.color}">${m.label}</text>`);
+    });
+  }
   // exit medium above, substrate below
     out.push(`<rect x="${x0}" y="${headH}" width="${x1 - x0}" height="${yBot - headH}" fill="#f8f9fa"/>`);
   out.push(`<text x="${x0 - 8}" y="${headH + 14}" text-anchor="end" font-size="11" fill="#868e96">${subSVG(xs.top.name)}, exit medium</text>`);
@@ -663,7 +724,8 @@ function apXsSVG(xs, D, opts = {}) {
         out.push(rect(xa, xb, yTop - 0.5, yDep - yTop + 0.5, fillC, tf, 'stroke="none"'));
         out.push(`<polyline points="${X(sg * Rm).toFixed(1)},${(yTop - 0.5).toFixed(1)} ${X(sg * Rm).toFixed(1)},${yDep.toFixed(1)} ${X(sg * R).toFixed(1)},${yDep.toFixed(1)}" fill="none" stroke="#212529" stroke-width="2">${tip(`mesa wall at r = ${fmt(Rm, 4)} µm; ${tf}`)}</polyline>`);
       }
-      out.push(`<text x="${(X(Rm) + X(R)) / 2}" y="${(yTop + Math.min(yDep, yTop + 40)) / 2 + 4}" text-anchor="middle" font-size="10.5" fill="#495057" style="paint-order:stroke" stroke="#fff" stroke-width="3">${air ? "air" : subSVG(apXsMatName(fl))}</text>`);
+      // label above the drawing, right-aligned at its edge (the etched strip is often too narrow to hold it)
+      out.push(`<text x="${X(R)}" y="${yTop - 6}" text-anchor="end" font-size="10.5" fill="#495057" style="paint-order:stroke" stroke="#fff" stroke-width="3">mesa etched ${fmt(dep / 1000, 4)} µm deep, ${air ? "air" : subSVG(apXsMatName(fl))}-filled ↓</text>`);
     }
     const ydm = yBot + subH + 38;
     if (mesaIn) out.push(`<line x1="${X(-Rm)}" y1="${ydm}" x2="${X(Rm)}" y2="${ydm}" stroke="#212529" marker-start="url(#xsarrk)" marker-end="url(#xsarrk)"/>`);
@@ -748,9 +810,10 @@ function apXSec() {
   const showF = !!apEl("ap-xs-field")?.checked, field = showF && S.analysis && S.analysis.field;
   const w = Math.max(320, (host.clientWidth || host.parentElement.clientWidth || 760) - 4);
   const m = a.mesa, mesa = m && m.enabled && +m.diameter_um > 0 && +m.etch_depth_um > 0 ? m : null;
-  AP.xsSVG = apXsSVG(xs, +a.diameter_um, { width: w, field, mesa });                // for export: fixed size
+  const modes = apEl("ap-xs-modes")?.checked && AP.res && AP.res.modes ? AP.res.modes.slice(0, 4).map((md, i) => ({ r_um: md.r_um, I: md.I, color: AP_COLORS[i % AP_COLORS.length], name: `LP${md.l}${md.m}`, label: `LP<tspan baseline-shift="sub" font-size="8">${md.l}${md.m}</tspan>` })) : [];
+  AP.xsSVG = apXsSVG(xs, +a.diameter_um, { width: w, field, mesa, modes });                // for export: fixed size
   const fig = host.querySelector(".ap-xs-fig");
-  if (fig) fig.innerHTML = apXsSVG(xs, +a.diameter_um, { width: w, field, mesa, fit: true });
+  if (fig) fig.innerHTML = apXsSVG(xs, +a.diameter_um, { width: w, field, mesa, modes, fit: true });
 }
 function apXsExport(fmtx) {
   if (!AP.xsSVG) return;
