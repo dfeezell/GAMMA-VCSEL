@@ -411,6 +411,9 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
       await p.evaluate((k) => { const sel = document.querySelector('#ap-layers select[data-k="kind"]'); sel.value = k; sel.dispatchEvent(new Event("change")); }, kind);
       await idle(p, 400);
       const e = await errToast(p); ok(!e, `aperture (${kind})`, e); if (e) await clearToast(p);
+      // Stage A warnings stay in the results (they are not an error toast)
+      const wv = await p.evaluate(() => { const w = (AP.res && AP.res.warnings) || []; const t = document.getElementById("tab-aperture").innerText; return w.every((x) => t.includes(x.slice(0, 40))); });
+      ok(wv, `aperture (${kind})`, "a Stage A warning is not shown in the results");
       await checkArea(p, `aperture (${kind})`, "#tab-aperture", `ap_${kind}`);
     }
     // oxide with a custom cladding index (n, k): n = 1.6 must give a slightly smaller step than AlOx (n ~ 1.56)

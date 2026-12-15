@@ -778,6 +778,8 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
 
     core_s, clad_s = region_structure(s, "core"), region_structure(s, "clad")
     alpha_w = float(ap.get("clad_well_alpha") or 0.0)
+    if alpha_w < 0:
+        raise ValueError("The absorption of the wells outside the aperture cannot be negative (that would be gain).")
     if alpha_w:
         _add_well_alpha(clad_s, alpha_w)
     mc, mcl = laser.Model(core_s), laser.Model(clad_s)
@@ -807,6 +809,11 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
     if guide != "none" and abs(dn) / n_core > 0.05:
         warns.append(f"|Δn_eff|/n_eff = {abs(dn) / n_core:.3f} is large: the effective-index separation is "
                      "only qualitative this far from weak guidance (Hadley 1995; Wenzel & Wünsche 1997).")
+    if guide == "guiding" and abs(dlam) > 1.0 and D < 10.0:
+        warns.append(f"This is a strong step (Δλ = {dlam:.2g} nm) in a small aperture. Stage A leaves out the "
+                     "diffraction and scattering loss at the aperture edge, which can then raise the threshold by "
+                     "tens of percent (abrupt steps near a field peak; Hegblom 1997). The full solver includes that "
+                     "loss.")
     if D < 2.0:
         warns.append("Apertures below ~2 µm are close to the wavelength in the material: the effective-index "
                      "method loses accuracy (vectorial and diffraction effects).")
@@ -829,6 +836,8 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
     tapered = [(p, L, taper_of(L)) for p, L in marked if taper_of(L)]
     Lt_um = max([t[0] for _, _, t in tapered], default=0.0)
     mesa = mesa_of(s)
+    if not mesa and ((s.aperture or {}).get("mesa") or {}).get("enabled"):
+        warns.append("Mesa sidewall is ticked but its diameter or etch depth is not set, so no mesa is included.")
     if mesa:
         Dm, dep_um, fill = mesa
         Rm_nm = Dm * 1e3 / 2
@@ -938,6 +947,22 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
                        f"A well-confined LP<sub>01</sub> (V ≈ 2) needs D ≈ {d_need:.3g} µm with this Δn<sub>eff</sub>, "
                        "or a stronger index step (for example a thicker aperture layer or one nearer a field peak).")
     if res["modes"]:
+        # Stage A treats gain and loss as first-order perturbations of the passive modes. When a mode lies
+        # largely outside the aperture, gain guiding (gain only inside) and loss guiding (absorbing outside wells)
+        # reshape it, and the first-order threshold is no longer reliable (full solver: Manual 16.7)
+        m0 = res["modes"][0]
+        g0, gc = m0.get("gth"), res.get("gth_core")
+        if g0 is not None and gc and not np.isfinite(g0) and m0["gamma_lat"] < 0.1:
+            warns.append(f"Only {100 * m0['gamma_lat']:.1f}% of {m0['name']}'s power is inside the aperture, so the "
+                         "gain there cannot bring it to threshold in Stage A. In a real device the gain step itself "
+                         "would pull the mode inward (gain guiding), which Stage A does not model, and the full solver "
+                         "needs a Stage A threshold to start from. Treat this as a too-weak index step: use a larger "
+                         "aperture or a stronger step.")
+        if g0 is not None and gc and np.isfinite(g0) and g0 > 1.5 * gc:
+            warns.append(f"The {m0['name']} threshold is {g0 / gc:.1f}× the core stack's ({100 * m0['gamma_lat']:.0f}% of "
+                         "its power is inside the aperture). Gain guiding (gain only inside) and loss guiding "
+                         "(absorbing wells outside) reshape such a mode, which Stage A treats only to first order, so "
+                         "this threshold can be off by tens of percent. Use the full solver to check it.")
         l01 = res["modes"][0]["lambda"]
         for md in res["modes"]:
             md["dlambda_01"] = l01 - md["lambda"]
@@ -1034,6 +1059,8 @@ def _full_solve(s, res, core_s, clad_s, a_nm, rings, Lt_um, mesa, n_full, alpha_
             break
         g0 = md.get("gth") if md.get("gth") and np.isfinite(md["gth"]) else None
         if g0 is None:                         # Stage A found no reachable threshold: nothing to start from
+            warns.append(f"Full solver: {md['name']} skipped, because Stage A finds no reachable threshold for it "
+                         "to start from (too little of the mode overlaps the gain inside the aperture).")
             continue
         try:
             lam_f, g_f, it = eme.solve_mode(cav, md["lambda"], g0, tgt)
