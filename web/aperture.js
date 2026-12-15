@@ -21,16 +21,28 @@ const AP_RULE = { oxide: ["keep", "replace", "AlOx"], air_gap: ["keep", "replace
 const AP_ACT = [["keep", "as entered"], ["remove", "absent"], ["replace", "replaced by"]];
 const AP_COLORS = ["#d9480f", "#1c7ed6", "#37b24d", "#7048e8", "#f59f00", "#0ca678", "#e64980", "#495057", "#74b816", "#1098ad", "#ae3ec9", "#f76707"];
 
+// an aperture setting changes only the aperture results, not the 1D analysis: re-solve Stage A alone
+// (debounced), keep undo and autosave, and leave the 1D results, spectra and other tabs as they are
+const apAuto = debounce(() => withBusy(apRun, "Solving the aperture…"), 250);
+function apChanged() {
+  S.dirty = true; snapshot(); persist();
+  AP.res = null;
+  try { renderStack(); } catch (e) { /* the stack view is cosmetic here */ }
+  apAuto();
+}
+
 function initApertureTab() {
   apEl("ap-full-go").addEventListener("click", () => { if (AP.res && AP.res.modes && AP.res.modes.length) apFull(AP.gen); else toast("No modes to solve: run Stage A first (check the aperture settings).", true, 6000); });
-  ["ap-on", "ap-d", "ap-disp", "ap-wa", "ap-full", "ap-full-n", "ap-mesa-on", "ap-mesa-d", "ap-mesa-dep"].forEach((id) => apEl(id).addEventListener("change", () => { apToDesign(); changed(); }));
+  ["ap-on", "ap-d", "ap-disp", "ap-wa", "ap-mesa-on", "ap-mesa-d", "ap-mesa-dep"].forEach((id) => apEl(id).addEventListener("change", () => { apToDesign(); apChanged(); }));
+  // the full-solver settings change nothing in Stage A: save them, show or hide the Run button, solve nothing
+  ["ap-full", "ap-full-n"].forEach((id) => apEl(id).addEventListener("change", () => { apToDesign(); S.dirty = true; persist(); apRender(); }));
   apEl("ap-mesa-fill").addEventListener("change", (e) => {
     const k = e.target.dataset.k; if (!k || !S.design) return;
     apToDesign();
     const m = S.design.aperture.mesa, spec = m.fill || { material: "Air" }, f = k.split(".")[1], val = e.target.value;
     if (f === "material") m.fill = val === "__fixed" ? { index_mode: "fixed", n_real: spec.index_mode === "fixed" ? spec.n_real : 1.54, n_imag: 0 } : { material: val, x: 0, y: 0 };
     else m.fill = Object.assign({}, spec, { [f]: Number(val) });
-    apMesaFillUI(); changed();
+    apMesaFillUI(); apChanged();
   });
   apEl("ap-add").addEventListener("change", apAddLayer);
   apEl("ap-xs-field").addEventListener("change", apXSec);
@@ -106,7 +118,7 @@ function apAddLayer() {
   if (!S.design.aperture || !S.design.aperture.diameter_um) {
     apEl("ap-on").checked = true; if (!apEl("ap-d").value) apEl("ap-d").value = 5; apToDesign();
   }
-  changed(); apLayersUI();
+  apChanged(); apLayersUI();
 }
 
 function apMesaFillUI() {
@@ -155,10 +167,10 @@ function apLayersUI() {
   apEl("ap-layers").innerHTML = h + "</tbody></table>";
   apEl("ap-layers").querySelectorAll("tr[data-id]").forEach((tr) => {
     const L = marked.find((x) => String(x.L._id) === tr.dataset.id).L;
-    tr.querySelector("[data-act=rm]").addEventListener("click", () => { delete L.aperture; changed(); apLayersUI(); });
+    tr.querySelector("[data-act=rm]").addEventListener("click", () => { delete L.aperture; apChanged(); apLayersUI(); });
     const same = tr.querySelector("[data-act=same]");
-    if (same) same.addEventListener("click", () => { delete L.aperture.clad_thickness_nm; changed(); apLayersUI(); });
-    tr.querySelectorAll("[data-k]").forEach((el) => el.addEventListener("change", () => { apEdit(L, el.dataset.k, el.value); changed(); apLayersUI(); }));
+    if (same) same.addEventListener("click", () => { delete L.aperture.clad_thickness_nm; apChanged(); apLayersUI(); });
+    tr.querySelectorAll("[data-k]").forEach((el) => el.addEventListener("change", () => { apEdit(L, el.dataset.k, el.value); apChanged(); apLayersUI(); }));
   });
 }
 
@@ -183,6 +195,10 @@ function apEdit(L, key, val) {
 function apRun() {
   const a = S.design && S.design.aperture;
   AP.res = null; AP.err = null;
+  if (AP.full) {                                         // a full solve of the previous settings is now stale
+    clearInterval(AP.full.timer); AP.full = null; bgCancel();
+    const st = document.getElementById("ap-full-status"); if (st) st.textContent = "Stopped: the settings changed. Press Run full solver again.";
+  }
   const gen = (AP.gen = (AP.gen || 0) + 1);
   if (a && a.enabled && apLeaves().some((x) => x.L.aperture) && a.diameter_um > 0) {
     try { AP.res = call("aperture_analysis", designJSON(), JSON.stringify({ no_full: true })); }
@@ -287,6 +303,7 @@ function apRender() {
     h += one("Share of the cladding |E|² that is etched away", f(M.etched_share, 4), "", "how much of the vertical standing wave lies above the etch depth");
   }
   h += `</tbody></table>`;
+  if (r.warnings && r.warnings.length) h += `<div class="note" style="color:#a61e4d;border-left:3px solid #e8590c;padding-left:8px;margin:6px 0">${r.warnings.map((w) => `<p style="margin:2px 0">⚠ ${esc(w)}</p>`).join("")}</div>`;
   if (r.note) h += `<p class="note" style="color:#a61e4d">${r.note}${r.guiding === "anti-guiding" ? " Diffraction / leaky-mode loss of anti-guided apertures comes in Stage B." : ""}</p>`;
   if (r.modes && r.modes.length) {
     const ms = !!r.mesa, e = (v) => (v == null || !Number.isFinite(v) ? "—" : v === 0 ? "0" : v.toExponential(2));
