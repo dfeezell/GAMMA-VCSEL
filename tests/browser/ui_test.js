@@ -377,6 +377,9 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
       const f = await p.evaluate(() => ({ e: AP.err, full: !!(AP.res && AP.res.full), m: AP.res && AP.res.modes[0] && { l: AP.res.modes[0].lambda_full, g: AP.res.modes[0].gth_full, g0: AP.res.modes[0].gth, a: AP.res.modes[0].alpha_edge },
         tbl: /Full solution/.test(document.getElementById("ap-out").textContent), saved: S.design.aperture.full_solver === true && S.design.aperture.full_modes === 1 }));
       ok(!f.e && f.full && f.m && f.m.l > 0 && f.m.g > 0 && Math.abs(f.m.g - f.m.g0) / f.m.g0 < 0.5 && f.tbl && f.saved, "aperture", `full solver: ${JSON.stringify(f)}`);
+      { const d0 = await p.inputValue("#ap-d"); await p.fill("#ap-d", String(+d0 + 0.5)); await p.press("#ap-d", "Enter"); await idle(p, 1200);
+        ok(await p.evaluate(() => !(AP.res && AP.res.full) && !!document.getElementById("ap-full-run")), "aperture", "after an edit the full solver should offer a Run button, not re-run");
+        await p.fill("#ap-d", d0); await p.press("#ap-d", "Enter"); await idle(p, 1200); }
       await p.uncheck("#ap-full"); await idle(p, 800);
       ok(await p.evaluate(() => !S.design.aperture.full_solver && !(AP.res && AP.res.full) && !/Full solution/.test(document.getElementById("ap-out").textContent)), "aperture", "full solver off did not remove the full-solution table");
     }

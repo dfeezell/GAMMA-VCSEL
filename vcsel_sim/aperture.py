@@ -326,6 +326,16 @@ def local_structure(s: Structure, g_of) -> Structure:
     return out
 
 
+def _add_well_alpha(st, alpha):
+    """Add the unpumped-well absorption to every active layer of st once. A repeated group (wells x N) shares
+    one Layer object among its flattened copies, so each layer object is changed only once."""
+    seen = set()
+    for f in st.flatten():
+        if f.layer.is_active and id(f.layer) not in seen:
+            seen.add(id(f.layer))
+            f.layer.absorption = float(f.layer.absorption or 0.0) + alpha
+
+
 def _taper_rings(s: Structure, a_um, Lt_um, alpha_w, lc, lcl, disp):
     """Local 1D solves across the taper: TAPER_SAMPLES rings between r = a and a + Lt, each solved at its
     midpoint radius. Returns [{r0_nm, r1_nm, lam, N, wim, tau_ps}]. The local stacks depend only on the distance
@@ -349,9 +359,7 @@ def _taper_rings(s: Structure, a_um, Lt_um, alpha_w, lc, lcl, disp):
             return taper_fraction(t[1], (rm - a_um) / t[0]) if t else 1.0
         sk = local_structure(s, g_of)
         if alpha_w:
-            for f in sk.flatten():
-                if f.layer.is_active:
-                    f.layer.absorption = float(f.layer.absorption or 0.0) + alpha_w
+            _add_well_alpha(sk, alpha_w)
         mk = laser.Model(sk)
         guess = out[-1]["lamc"] if out else complex(lc)
         lk = _qnm(mk, guess)
@@ -771,9 +779,7 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
     core_s, clad_s = region_structure(s, "core"), region_structure(s, "clad")
     alpha_w = float(ap.get("clad_well_alpha") or 0.0)
     if alpha_w:
-        for f in clad_s.flatten():
-            if f.layer.is_active:
-                f.layer.absorption = float(f.layer.absorption or 0.0) + alpha_w
+        _add_well_alpha(clad_s, alpha_w)
     mc, mcl = laser.Model(core_s), laser.Model(clad_s)
     lc0 = _qnm(mc, s.design_wavelength)
     lcl0 = _qnm(mcl, lc0.real)
@@ -985,9 +991,7 @@ def _full_solve(s, res, core_s, clad_s, a_nm, rings, Lt_um, mesa, n_full, alpha_
                 return taper_fraction(t[1], (rm - a_um) / t[0]) if t else 1.0
             sk = local_structure(s, g_of)
             if alpha_w:
-                for f in sk.flatten():
-                    if f.layer.is_active:
-                        f.layer.absorption = float(f.layer.absorption or 0.0) + alpha_w
+                _add_well_alpha(sk, alpha_w)
             zones.append((g["r1_nm"], laser.Model(sk)))
     if mesa:
         Rm_nm, mr = mesa
@@ -1004,7 +1008,7 @@ def _full_solve(s, res, core_s, clad_s, a_nm, rings, Lt_um, mesa, n_full, alpha_
     if s.roughness and s.roughness.get("enabled"):
         warns.append("The full solver does not include interface roughness (the 1D and Stage A results do).")
     # lateral domain and basis size (convergence studied in tests/test_aperture.py): the domain reaches 6 µm (or
-    # 60%) beyond the outermost lateral feature; cells of 18 nm; basis up to kt = 2.8 k0 n_max
+    # 60%) beyond the outermost lateral feature; cells of 18 nm; basis up to kt = 1.5 k0 n_max (benchmark D = 2-8 µm: within 0.6% of 2.8 k0 n_max)
     nmax = max(float(np.max(np.real(np.concatenate([np.atleast_1d(x) for x in m.indices(lam)])))) for _, m in zones)
     # the weakest-guided of the solved modes must have decayed well before the absorbing layer
     r99 = 0.0
@@ -1015,7 +1019,7 @@ def _full_solve(s, res, core_s, clad_s, a_nm, rings, Lt_um, mesa, n_full, alpha_
             r99 = max(r99, float(rr[min(np.searchsorted(cum, 0.999 * cum[-1]), len(rr) - 1)]))
     R = max(r_out + 6000.0, 1.6 * r_out, 1.3 * r99 + 2000.0)
     cells = int(min(max(np.ceil(1.25 * R / 18.0), 300), 1400))
-    nb = int(min(max(np.ceil(2.8 * (2 * np.pi / lam) * nmax * R / np.pi), 80), min(420, cells - 20)))
+    nb = int(min(max(np.ceil(1.5 * (2 * np.pi / lam) * nmax * R / np.pi), 80), min(420, cells - 20)))
     th_ok = res.get("gth_core") is not None
     bases, cavs, out = {}, {}, []
     for md in res["modes"][:n_full]:

@@ -22,6 +22,7 @@ const AP_ACT = [["keep", "as entered"], ["remove", "absent"], ["replace", "repla
 const AP_COLORS = ["#d9480f", "#1c7ed6", "#37b24d", "#7048e8", "#f59f00", "#0ca678", "#e64980", "#495057", "#74b816", "#1098ad", "#ae3ec9", "#f76707"];
 
 function initApertureTab() {
+  apEl("ap-full").addEventListener("change", () => { AP.fullAsk = apEl("ap-full").checked; });
   ["ap-on", "ap-d", "ap-disp", "ap-wa", "ap-full", "ap-full-n", "ap-mesa-on", "ap-mesa-d", "ap-mesa-dep"].forEach((id) => apEl(id).addEventListener("change", () => { apToDesign(); changed(); }));
   apEl("ap-mesa-fill").addEventListener("change", (e) => {
     const k = e.target.dataset.k; if (!k || !S.design) return;
@@ -188,7 +189,10 @@ function apRun() {
   }
   apRender();
   if (AP.res && (AP.res.guiding === "guiding" || AP.res.mesa)) apCurves(gen);   // runs after the next paint (withBusy)
-  if (AP.res && a.full_solver && AP.res.modes && AP.res.modes.length) apFull(gen);
+  // the full solve can take a minute or more: it runs when the box is ticked or the Run button is pressed,
+  // not after every edit (the Stage A results update at once; the full table then offers a re-run)
+  if (AP.res && a.full_solver && AP.fullAsk && AP.res.modes && AP.res.modes.length) apFull(gen);
+  AP.fullAsk = false;
 }
 
 // optional full solve (aperture diffraction and scattering loss): a third call, after the results and curves
@@ -275,9 +279,11 @@ function apRender() {
     h += `<div class="ap-sub"><b>Full solution: aperture diffraction and scattering loss included</b></div><div class="table-scroll"><table class="t res-table ap-modes"><thead><tr><th>Mode</th><th class="r">λ (nm)</th><th class="r">Shift from Stage A (pm)</th><th class="r">Threshold g<sub>th</sub> (cm<sup>−1</sup>)</th><th class="r">Increase over Stage A</th><th class="r">Photon lifetime τ<sub>p</sub> (cold, ps)</th><th class="r" title="Extra modal loss from the aperture edge, in the same units as α_i + α_m: (1/τ_full − 1/τ_StageA) n_g / c">Aperture loss α<sub>ap</sub> (cm<sup>−1</sup>)</th></tr></thead><tbody>`;
     fm.forEach((m) => { const i = r.modes.indexOf(m); h += `<tr><td><span style="display:inline-block;width:12px;height:3px;background:${AP_COLORS[i % AP_COLORS.length]};vertical-align:middle;margin-right:6px"></span>LP<sub>${m.l}${m.m}</sub></td><td class="n">${f(m.lambda_full, 7)}</td><td class="n">${f(1000 * (m.lambda_full - m.lambda), 3)}</td><td class="n">${f(m.gth_full, 5)}</td><td class="n">${m.gth ? f(100 * (m.gth_full / m.gth - 1), 3) + " %" : "—"}</td><td class="n">${f(m.tau_full_ps, 4)}</td><td class="n">${m.alpha_edge != null && m.alpha_edge < 0.05 ? `<span title="Below the solver's resolution (${f(m.alpha_edge, 2)} cm⁻¹): no measurable edge loss">≈ 0</span>` : f(m.alpha_edge, 3)}</td></tr>`; });
     h += `</tbody></table></div><p class="note">Scalar eigenmode expansion of the whole cavity (no effective-index separation): ${F.basis} lateral modes on r ≤ ${f(F.R_um, 3)} µm plus an absorbing layer, solved in ${f(F.seconds, 2)} s. On the Bienstman et al. (2001) benchmark it lands among the full-wave models. Stage A thresholds miss this loss; it grows quickly as the aperture shrinks.</p>`;
-  } else if (S.design.aperture.full_solver && r.modes && r.modes.length) h += `<p class="note">Full solver: computing…</p>`;
+  } else if (S.design.aperture.full_solver && r.modes && r.modes.length) h += `<p class="note"><button id="ap-full-run" class="btn">Run full solver</button> &nbsp;Adds the aperture-edge loss for the first ${S.design.aperture.full_modes || 2} mode(s). It can take a minute or more for a wide or tapered aperture, and the page waits meanwhile; it is not re-run automatically after an edit.</p>`;
   out.innerHTML = h;
   apEl("ap-csv").addEventListener("click", apCSV);
+  const fr = document.getElementById("ap-full-run");
+  if (fr) fr.addEventListener("click", () => apFull(AP.gen));
   const sel = apEl("ap-mode"), prev = sel.value;
   sel.innerHTML = (r.modes || []).map((m, i) => `<option value="${i}">LP${apSubDigits(`${m.l}${m.m}`)}</option>`).join("");
   if (prev && +prev < (r.modes || []).length) sel.value = prev;
