@@ -23,6 +23,7 @@ const AP_COLORS = ["#d9480f", "#1c7ed6", "#37b24d", "#7048e8", "#f59f00", "#0ca6
 
 function initApertureTab() {
   apEl("ap-full").addEventListener("change", () => { AP.fullAsk = apEl("ap-full").checked; });
+  apEl("ap-full-go").addEventListener("click", () => { if (AP.res && AP.res.modes && AP.res.modes.length) apFull(AP.gen); else toast("No modes to solve: run Stage A first (check the aperture settings).", true, 6000); });
   ["ap-on", "ap-d", "ap-disp", "ap-wa", "ap-full", "ap-full-n", "ap-mesa-on", "ap-mesa-d", "ap-mesa-dep"].forEach((id) => apEl(id).addEventListener("change", () => { apToDesign(); changed(); }));
   apEl("ap-mesa-fill").addEventListener("change", (e) => {
     const k = e.target.dataset.k; if (!k || !S.design) return;
@@ -52,6 +53,7 @@ function apToDesign() {
   const d = apEl("ap-d").value.trim(), wa = apEl("ap-wa").value.trim();
   const a = { enabled: apEl("ap-on").checked, diameter_um: d === "" ? null : Number(d), dispersion: apEl("ap-disp").value };
   if (wa !== "" && Number(wa) !== 0) a.clad_well_alpha = Number(wa);
+  apEl("ap-full-go").style.display = apEl("ap-full").checked ? "" : "none";
   if (apEl("ap-full").checked) { a.full_solver = true; a.full_modes = Math.min(6, Math.max(1, Math.round(Number(apEl("ap-full-n").value) || 2))); }
   const old = (S.design.aperture && S.design.aperture.mesa) || {}, md = apEl("ap-mesa-d").value.trim(), mdep = apEl("ap-mesa-dep").value.trim();
   if (apEl("ap-mesa-on").checked || old.diameter_um != null)
@@ -66,6 +68,7 @@ function apFromDesign() {
   apEl("ap-disp").value = a.dispersion === "hadley" ? "hadley" : "dispersive";
   apEl("ap-wa").value = a.clad_well_alpha ?? 0;
   apEl("ap-full").checked = !!a.full_solver;
+  apEl("ap-full-go").style.display = a.full_solver ? "" : "none";
   apEl("ap-full-n").value = a.full_modes ?? 2;
   const m = a.mesa || {};
   apEl("ap-mesa-on").checked = !!m.enabled;
@@ -279,7 +282,7 @@ function apRender() {
     h += `<div class="ap-sub"><b>Full solution: aperture diffraction and scattering loss included</b></div><div class="table-scroll"><table class="t res-table ap-modes"><thead><tr><th>Mode</th><th class="r">λ (nm)</th><th class="r">Shift from Stage A (pm)</th><th class="r">Threshold g<sub>th</sub> (cm<sup>−1</sup>)</th><th class="r">Increase over Stage A</th><th class="r">Photon lifetime τ<sub>p</sub> (cold, ps)</th><th class="r" title="Extra modal loss from the aperture edge, in the same units as α_i + α_m: (1/τ_full − 1/τ_StageA) n_g / c">Aperture loss α<sub>ap</sub> (cm<sup>−1</sup>)</th></tr></thead><tbody>`;
     fm.forEach((m) => { const i = r.modes.indexOf(m); h += `<tr><td><span style="display:inline-block;width:12px;height:3px;background:${AP_COLORS[i % AP_COLORS.length]};vertical-align:middle;margin-right:6px"></span>LP<sub>${m.l}${m.m}</sub></td><td class="n">${f(m.lambda_full, 7)}</td><td class="n">${f(1000 * (m.lambda_full - m.lambda), 3)}</td><td class="n">${f(m.gth_full, 5)}</td><td class="n">${m.gth ? f(100 * (m.gth_full / m.gth - 1), 3) + " %" : "—"}</td><td class="n">${f(m.tau_full_ps, 4)}</td><td class="n">${m.alpha_edge != null && m.alpha_edge < 0.05 ? `<span title="Below the solver's resolution (${f(m.alpha_edge, 2)} cm⁻¹): no measurable edge loss">≈ 0</span>` : f(m.alpha_edge, 3)}</td></tr>`; });
     h += `</tbody></table></div><p class="note">Scalar eigenmode expansion of the whole cavity (no effective-index separation): ${F.basis} lateral modes on r ≤ ${f(F.R_um, 3)} µm plus an absorbing layer, solved in ${f(F.seconds, 2)} s. On the Bienstman et al. (2001) benchmark it lands among the full-wave models. Stage A thresholds miss this loss; it grows quickly as the aperture shrinks.</p>`;
-  } else if (S.design.aperture.full_solver && r.modes && r.modes.length) h += `<p class="note"><button id="ap-full-run" class="btn">Run full solver</button> &nbsp;Adds the aperture-edge loss for the first ${S.design.aperture.full_modes || 2} mode(s). It can take a minute or more for a wide or tapered aperture, and the page waits meanwhile; it is not re-run automatically after an edit.</p>`;
+  } else if (S.design.aperture.full_solver && r.modes && r.modes.length) h += `<p class="note">Not yet solved for this design: press <b>Run full solver</b> (next to the Full solver box above, or <button id="ap-full-run" class="btn">here</button>). It adds the aperture-edge loss for the first ${S.design.aperture.full_modes || 2} mode(s). It can take a minute or more for a wide or tapered aperture, and the page waits meanwhile; it is not re-run automatically after an edit.</p>`;
   out.innerHTML = h;
   apEl("ap-csv").addEventListener("click", apCSV);
   const fr = document.getElementById("ap-full-run");
