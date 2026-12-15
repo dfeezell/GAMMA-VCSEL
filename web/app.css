@@ -421,3 +421,4 @@ body.is-busy, body.is-busy * { cursor: progress !important; }
 /* aperture mode table: numbers on one line (the table scrolls sideways when the panel is narrow) */
 .ap-modes td.n { white-space: nowrap; }
 .ap-sub { margin: 10px 2px 2px; font-size: 13px; }
+#ap-full-status .spin { display: inline-block; vertical-align: middle; width: 12px; height: 12px; border: 2px solid #c5d4ea; border-top-color: #1f5fae; border-radius: 50%; animation: busyspin .8s linear infinite; }

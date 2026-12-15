@@ -362,6 +362,7 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
         th: [...document.querySelectorAll("#ap-out th")].some((x) => /beyond the wall/.test(x.textContent)), sec: /Mesa sidewall/.test(document.getElementById("ap-out").textContent),
         wall: [...document.querySelectorAll("#ap-xsec svg polyline title")].some((x) => /mesa wall/.test(x.textContent)), dm: /Dmesa = 8/.test(document.querySelector("#ap-xsec svg").textContent.replace(/\s/g, "").replace("Dmesa", "Dmesa ").replace(/ /g, "")) || /mesa/.test(document.querySelector("#ap-xsec svg").textContent) }));
       ok(!m.e && m.d < 0 && m.pw > 0 && m.th && m.sec && m.wall && m.dm, "aperture", `mesa: ${JSON.stringify(m)}`);
+      ok(await p.evaluate(() => [...document.querySelectorAll("#ap-xsec svg polyline title")].some((x) => /^LP01$/.test(x.textContent))), "aperture", "cross-section should overlay the lateral mode LP01");
       await p.selectOption('#ap-mesa-fill select[data-k="fill.material"]', "__fixed"); await idle(p, 800);
       const b = await p.evaluate(() => ({ e: AP.err, n: S.design.aperture.mesa.fill.n_real, d: AP.res && AP.res.mesa && AP.res.mesa.d_eps }));
       ok(!b.e && b.n === 1.54 && b.d > m.d && b.d < 0, "aperture", `mesa fill n = 1.54: ${JSON.stringify(b)}`);
@@ -376,6 +377,7 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
       for (let k = 0; k < 60 && !(await p.evaluate(() => AP.res && AP.res.full)); k++) await p.waitForTimeout(500);
       const f = await p.evaluate(() => ({ e: AP.err, full: !!(AP.res && AP.res.full), m: AP.res && AP.res.modes[0] && { l: AP.res.modes[0].lambda_full, g: AP.res.modes[0].gth_full, g0: AP.res.modes[0].gth, a: AP.res.modes[0].alpha_edge },
         tbl: /Full solution/.test(document.getElementById("ap-out").textContent), saved: S.design.aperture.full_solver === true && S.design.aperture.full_modes === 1 }));
+      ok(await p.evaluate(() => /Done in/.test(document.getElementById("ap-full-status").textContent)), "aperture", "full solver status should say Done after a background run");
       ok(!f.e && f.full && f.m && f.m.l > 0 && f.m.g > 0 && Math.abs(f.m.g - f.m.g0) / f.m.g0 < 0.5 && f.tbl && f.saved, "aperture", `full solver: ${JSON.stringify(f)}`);
       { const d0 = await p.inputValue("#ap-d"); await p.fill("#ap-d", String(+d0 + 0.5)); await p.press("#ap-d", "Enter"); await idle(p, 1200);
         ok(await p.evaluate(() => !(AP.res && AP.res.full) && !!document.getElementById("ap-full-run") && getComputedStyle(document.getElementById("ap-full-go")).display !== "none"), "aperture", "after an edit the full solver should offer a Run button, not re-run");

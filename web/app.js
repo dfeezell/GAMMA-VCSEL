@@ -117,6 +117,34 @@ function call(fn, ...args) {
   if (!r.ok) throw new Error(String(r.error).replace(/^ValueError: /, ""));   // plain message for input problems
   return r;
 }
+/* long solves in a background worker (web/fullworker.js), so the page stays responsive; bgCancel() stops it */
+const BG = { w: null, id: 0, pending: {} };
+function bgCall(fn, args, onStage) {
+  if (!BG.w) {
+    BG.w = new Worker(`web/fullworker.js?v=${Date.now()}`);
+    BG.w.onmessage = (e) => {
+      const m = e.data, p = BG.pending[m.id];
+      if (!p) return;
+      if (m.stage) { if (p.onStage) p.onStage(m.stage); return; }
+      delete BG.pending[m.id];
+      if (m.error != null) { p.reject(new Error(m.error)); return; }
+      try {
+        const r = JSON.parse(m.out);
+        if (!r.ok) throw new Error(String(r.error).replace(/^ValueError: /, ""));
+        p.resolve(r);
+      } catch (err) { p.reject(err); }
+    };
+    BG.w.onerror = (e) => { Object.values(BG.pending).forEach((p) => p.reject(new Error(e.message || "background engine failed"))); BG.pending = {}; BG.w = null; };
+  }
+  const id = ++BG.id;
+  const pyo = [...document.scripts].map((x) => x.src).find((x) => /pyodide(\.js)?(\?|$)/.test(x)) || "https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js";
+  const init = { pyodide: pyo, base: new URL(".", location.href).href, files: PY_FILES, ver: Date.now() };
+  return new Promise((resolve, reject) => { BG.pending[id] = { resolve, reject, onStage }; BG.w.postMessage({ id, fn, args, init }); });
+}
+function bgCancel() {
+  if (BG.w) { BG.w.terminate(); BG.w = null; }
+  Object.values(BG.pending).forEach((p) => p.reject(new Error("cancelled"))); BG.pending = {};
+}
 async function boot() {
   const msg = $("#loading-msg");
   try {

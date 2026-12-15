@@ -10,7 +10,7 @@
 <meta name="description" content="Browser-based 1D transfer-matrix VCSEL design tool: layer stacks, threshold gain, standing-wave field, mirror reflectance.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="web/app.css?v=3.113">
+<link rel="stylesheet" href="web/app.css?v=3.114">
 <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
 </head>
@@ -337,7 +337,7 @@
         <label title="Diameter of the aperture opening (circular)">Aperture diameter <input type="number" id="ap-d" step="any" min="0" style="width:64px"> µm</label>
         <label title="How the lateral index step is formed from the two resonances. Effective frequency (default, Wenzel &amp; Wünsche 1997): weights n·n_g, so material dispersion is included. Hadley (1995): weights n², i.e. Δn_eff/n_eff = Δλ/λ, no dispersion.">Lateral index step <select id="ap-disp"><option value="dispersive">effective frequency, n × group index (default)</option><option value="hadley">Hadley 1995, n² (no dispersion)</option></select></label>
         <label title="Optional, slower: solves the whole apertured cavity without the effective-index separation (scalar eigenmode expansion through every layer, with absorbing lateral boundaries), so each mode's wavelength, threshold and lifetime include the diffraction and scattering loss at the aperture edge. Off: the Stage A results only, unchanged."><input type="checkbox" id="ap-full"> Full solver (aperture loss)</label>
-        <label title="How many of the modes (longest wavelength first) the full solver computes; each takes a few seconds">for <input type="number" id="ap-full-n" min="1" max="6" step="1" value="2" style="width:44px"> modes</label> <button id="ap-full-go" class="btn" style="display:none" title="Run the full solver now (it is not re-run automatically after an edit)">Run full solver</button>
+        <label title="How many of the modes (longest wavelength first) the full solver computes; each takes a few seconds">for <input type="number" id="ap-full-n" min="1" max="6" step="1" value="2" style="width:44px"> modes</label> <button id="ap-full-go" class="btn" style="display:none" title="Run the full solver now (it is not re-run automatically after an edit)">Run full solver</button> <span id="ap-full-status" class="note" style="margin-left:6px"></span>
         <label title="Absorption of the unpumped wells outside the aperture. 0 = transparent (the default assumption); a positive value adds this loss to the active layers of the cladding stack only."><span>Unpumped wells outside: α</span> <input type="number" id="ap-wa" step="any" value="0" style="width:60px"> <span>cm<sup>−1</sup></span></label>
       </div>
       <div class="plot-opts" id="ap-mesa-row">
@@ -353,7 +353,7 @@
         <span class="hint">Usually one layer. The design as entered is the stack inside the aperture; the aperture type sets what each listed layer becomes outside it.</span>
       </div>
       <div id="ap-layers" class="table-scroll"></div>
-      <div id="ap-xsec" style="display:none"><div class="plot-opts"><b>Cross-section</b><span class="hint">Schematic r–z cut through the aperture: true lateral scale; the aperture layers and their neighbors drawn to scale vertically (layers thinner than about 15 nm drawn at a minimum height; layers thicker than 240 nm drawn with a break), farther layers collapsed. Hover a layer for its name and thickness.</span><label title="The design's 1D standing wave |E|² (inside the aperture) beside the layers drawn one by one"><input type="checkbox" id="ap-xs-field" checked> |E|² (1D)</label><span class="spacer"></span><button class="btn sm" id="ap-xs-png" title="Download the cross-section as a high-resolution PNG">PNG</button><button class="btn sm" id="ap-xs-svg" title="Download the cross-section as SVG (vector)">SVG</button></div><div class="ap-xs-fig" style="overflow-x:auto"></div></div>
+      <div id="ap-xsec" style="display:none"><div class="plot-opts"><b>Cross-section</b><span class="hint">Schematic r–z cut through the aperture: true lateral scale; the aperture layers and their neighbors drawn to scale vertically (layers thinner than about 15 nm drawn at a minimum height; layers thicker than 240 nm drawn with a break), farther layers collapsed. Hover a layer for its name and thickness.</span><label title="The design's 1D standing wave |E|² (inside the aperture) beside the layers drawn one by one"><input type="checkbox" id="ap-xs-field" checked> |E|² (1D)</label> <label title="The lateral intensity |Φ(r)|² of the first modes (Stage A), drawn above the cross-section on the same r scale"><input type="checkbox" id="ap-xs-modes" checked> Lateral modes</label><span class="spacer"></span><button class="btn sm" id="ap-xs-png" title="Download the cross-section as a high-resolution PNG">PNG</button><button class="btn sm" id="ap-xs-svg" title="Download the cross-section as SVG (vector)">SVG</button></div><div class="ap-xs-fig" style="overflow-x:auto"></div></div>
       <div id="ap-out"></div>
       <div class="ar-plots">
         <div class="ar-p"><div id="plot-ap-map" class="plot short"></div><div class="ap-map-row"><label>Mode <select id="ap-mode"></select></label><span class="hint">|E|² = |ψ(r)|² cos²(lφ); each LP<sub>lm</sub> with l ≥ 1 also has the sin(lφ) partner. Click the map to place the line cut.</span></div></div>
@@ -416,14 +416,14 @@
 </dialog>
 <div id="toast" class="toast"></div>
 
-<script src="web/about.js?v=3.113"></script>
-<script src="web/stackviz.js?v=3.113"></script>
-<script src="web/app.js?v=3.113"></script>
-<script src="web/editor.js?v=3.113"></script>
-<script src="web/sweep.js?v=3.113"></script>
-<script src="web/active.js?v=3.113"></script>
-<script src="web/retarget.js?v=3.113"></script>
-<script src="web/measured.js?v=3.113"></script>
-<script src="web/aperture.js?v=3.113"></script>
+<script src="web/about.js?v=3.114"></script>
+<script src="web/stackviz.js?v=3.114"></script>
+<script src="web/app.js?v=3.114"></script>
+<script src="web/editor.js?v=3.114"></script>
+<script src="web/sweep.js?v=3.114"></script>
+<script src="web/active.js?v=3.114"></script>
+<script src="web/retarget.js?v=3.114"></script>
+<script src="web/measured.js?v=3.114"></script>
+<script src="web/aperture.js?v=3.114"></script>
 </body>
 </html>
