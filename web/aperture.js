@@ -203,7 +203,7 @@ function apRun() {
   if (a && a.enabled && apLeaves().some((x) => x.L.aperture) && a.diameter_um > 0) {
     try { AP.res = call("aperture_analysis", designJSON(), JSON.stringify({ no_full: true })); }
     catch (e) { AP.err = e.message; }
-    if (AP.res && AP.res.warnings && AP.res.warnings.length) toast(AP.res.warnings.join(" "), true, 9000);
+    // warnings are shown in the results (they used to flash as a toast and vanish)
     // the mode-versus-diameter curves are a second, separate solve, so the results above appear first
   }
   apRender();
@@ -236,7 +236,7 @@ function apFull(gen) {
     if (gen !== AP.gen || !AP.res) { done("The design changed while solving: press Run full solver again."); return; }
     AP.res.full = r.full;
     (r.modes || []).forEach((m, i) => { const t = AP.res.modes[i]; if (t && t.name === m.name) for (const k of ["lambda_full", "gth_full", "tau_full_ps", "alpha_edge"]) if (m[k] != null) t[k] = m[k]; });
-    const extra = (r.warnings || []).filter((w) => /full/i.test(w)); if (extra.length) toast(extra.join(" "), true, 9000);
+    const extra = (r.warnings || []).filter((w) => /full solver/i.test(w) && !AP.res.warnings.includes(w)); AP.res.warnings.push(...extra);
     done(`Done in ${secs} s.`);
     apRender();
   }).catch((e) => {

@@ -459,3 +459,36 @@ def test_unpumped_well_absorption_is_added_once_per_layer_in_a_repeated_group():
     assert len(wells) == 5 and len({id(w) for w in wells}) == 1
     A._add_well_alpha(s, 5000.0)
     assert all(abs(w.absorption - 5000.0) < 1e-9 for w in wells)
+
+
+# Table II/III at D = 8 µm: UI-NMM (numerical mode matching) LP01 and LP11 wavelength and threshold gain
+@pytest.mark.parametrize("pos,l01,g01,l11,g11", [(3, 980.460, 1217, 980.006, 1286), (5, 980.061, 1209, 979.562, 1233)])
+def test_full_solver_matches_ui_nmm_for_lp01_and_lp11_at_8_um(pos, l01, g01, l11, g11):
+    s = _bienstman(pos, 8.0)
+    s.aperture.update(full_solver=True, full_modes=2)
+    ms = {m["name"]: m for m in aperture.analyze(s)["modes"]}
+    assert abs(ms["LP01"]["lambda_full"] - l01) < 0.005 and ms["LP01"]["gth_full"] == pytest.approx(g01, rel=0.01)
+    assert abs(ms["LP11"]["lambda_full"] - l11) < 0.015 and ms["LP11"]["gth_full"] == pytest.approx(g11, rel=0.015)
+
+
+def test_stage_a_warns_when_its_first_order_threshold_is_unreliable():
+    r = aperture.analyze(_bienstman(5, 1.0))
+    assert any("first order" in w for w in r["warnings"])
+    r = aperture.analyze(_bienstman(5, 16.0))
+    assert not any("first order" in w for w in r["warnings"])
+
+
+def test_negative_outside_well_absorption_is_rejected():
+    s = _bienstman(5, 8.0)
+    s.aperture["clad_well_alpha"] = -100.0
+    with pytest.raises(ValueError, match="cannot be negative"):
+        aperture.analyze(s)
+
+
+def test_stage_a_explains_a_mode_that_cannot_reach_threshold():
+    s = _bienstman(5, 0.5)
+    s.aperture["clad_well_alpha"] = 0.0
+    r = aperture.analyze(s)
+    m = r["modes"][0]
+    assert m["gamma_lat"] < 0.1 and not np.isfinite(m["gth"])
+    assert any("cannot bring it to threshold" in w for w in r["warnings"])
