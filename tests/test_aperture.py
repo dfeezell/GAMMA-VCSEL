@@ -445,3 +445,17 @@ def test_full_solver_approaches_stage_a_for_a_wide_aperture():
     assert abs(m["lambda_full"] - m["lambda"]) < 2e-3
     assert m["gth_full"] == pytest.approx(m["gth"], rel=5e-3)
     assert m["tau_full_ps"] == pytest.approx(m["tau_ps"], rel=5e-3) and 0 < m["alpha_edge"] < 0.1
+
+
+def test_unpumped_well_absorption_is_added_once_per_layer_in_a_repeated_group():
+    # a group of wells x5 shares one Layer object among its flattened copies; the outside-well absorption
+    # must be added once (it was added once per copy, 5x too large)
+    import json, os
+    from vcsel_sim.structure import Structure
+    from vcsel_sim import aperture as A
+    d = json.load(open(os.path.join(os.path.dirname(__file__), "..", "examples", "inp_1310nm_sb_dbr_ucsb.vcsel.json")))
+    s = Structure.from_dict(d)
+    wells = [f.layer for f in s.flatten() if f.layer.is_active]
+    assert len(wells) == 5 and len({id(w) for w in wells}) == 1
+    A._add_well_alpha(s, 5000.0)
+    assert all(abs(w.absorption - 5000.0) < 1e-9 for w in wells)
