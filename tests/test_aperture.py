@@ -492,3 +492,59 @@ def test_stage_a_explains_a_mode_that_cannot_reach_threshold():
     m = r["modes"][0]
     assert m["gamma_lat"] < 0.1 and not np.isfinite(m["gth"])
     assert any("cannot bring it to threshold" in w for w in r["warnings"])
+
+
+# ------------------------------------------------------------------------------------------------ Hegblom 1997
+# E. R. Hegblom et al., "Scattering losses from dielectric apertures in vertical-cavity lasers," IEEE JSTQE 3,
+# 379 (1997): Table I "shorter cavity" (980 nm, 1-lambda n0 = 3.52 spacer, 21.5-period AlAs (2.95)/GaAs (3.52)
+# mirrors, exit 3.52), oxide (n 1.55) at the spacer side of the first top-DBR layer (a standing-wave peak).
+def _hegblom(a_um, t_ox, taper_um=0.0):
+    def F(name, n, t, typ="undoped"):
+        return Layer(name=name, index_mode="fixed", n_real=n, thickness=t, thickness_unit="nm", layer_type=typ)
+    lam, n0, nL, nH, N = 980.0, 3.52, 2.95, 3.52, 21
+    tL, tH, Lsp = lam / 4 / nL, lam / 4 / nH, lam / n0
+    ox = F("oxide", nL, t_ox)
+    ox.aperture = {"kind": "oxide", "clad_material": {"index_mode": "fixed", "n_real": 1.55, "n_imag": 0.0}}
+    if taper_um:
+        ox.aperture["taper"] = {"length_um": taper_um, "profile": "linear"}
+    z1 = Lsp / 2 - 2.5
+    st = [F("L", nL, tL), Group("top", N - 1, [F("H", nH, tH), F("L", nL, tL)]), F("H", nH, tH),
+          F("L rest", nL, tL - t_ox), ox, F("spacer", n0, z1), F("QW", n0, 5.0, "active"), F("spacer", n0, Lsp - 5 - z1),
+          Group("bot", N, [F("L", nL, tL), F("H", nH, tH)]), F("L", nL, tL)]
+    s = Structure(design_wavelength=lam, top=F("exit", 3.52, 0), substrate=F("exit", 3.52, 0), stack=st)
+    s.aperture = {"enabled": True, "diameter_um": 2 * a_um, "full_solver": True, "full_modes": 1}
+    return s
+
+
+def _hegblom_loss_per_pass(r, m):
+    """Excess loss per pass (%) relative to the planar cavity: rate ratio x mirror transmission (equal mirrors)."""
+    M = np.eye(2, dtype=complex)
+    for n in [2.95] + [3.52, 2.95] * 21:
+        M = M @ np.array([[0, 1j / n], [1j * n, 0]])
+    B, C = M @ np.array([1, 3.52])
+    T = 1 - abs((3.52 * B - C) / (3.52 * B + C)) ** 2
+    return 100 * (r["tau_core_ps"] / m["tau_full_ps"] - r["tau_core_ps"] / m["tau_ps"]) * T
+
+
+def test_hegblom_thin_oxide_index_step():
+    # "a 12-nm-thick oxide aperture placed at the start of the first DBR layer" gives delta n_d ~ 0.02
+    r = aperture.analyze(_hegblom(2.0, 12.0), with_threshold=False)
+    assert r["dn_hadley"] == pytest.approx(0.02, abs=0.0015)
+
+
+@pytest.mark.parametrize("a,loss", [(0.6, 0.055), (1.0, 0.025), (1.5, 0.010)])
+def test_hegblom_case_c_scattering_loss_matches_the_iterative_model(a, loss):
+    # Fig. 8, case C (iterative model, read off the figure): the full solver agrees within ~30%
+    s = _hegblom(a, 12.3)
+    r = aperture.analyze(s)
+    m = r["modes"][0]
+    assert _hegblom_loss_per_pass(r, m) == pytest.approx(loss, rel=0.3)
+
+
+def test_hegblom_linear_taper_cuts_the_scattering_loss():
+    # Fig. 9: a 0.7 um linear taper of the delta n_d = 0.06 aperture lowers the loss several-fold (the full
+    # solver finds a far larger reduction than the paper's iterative model; Manual 16.7)
+    ab = aperture.analyze(_hegblom(1.0, 48.7))
+    tp = aperture.analyze(_hegblom(1.0, 48.7, taper_um=0.7))
+    la, lt = _hegblom_loss_per_pass(ab, ab["modes"][0]), _hegblom_loss_per_pass(tp, tp["modes"][0])
+    assert la > 0.1 and lt < la / 5
