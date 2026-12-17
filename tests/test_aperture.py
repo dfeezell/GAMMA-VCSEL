@@ -548,3 +548,86 @@ def test_hegblom_linear_taper_cuts_the_scattering_loss():
     tp = aperture.analyze(_hegblom(1.0, 48.7, taper_um=0.7))
     la, lt = _hegblom_loss_per_pass(ab, ab["modes"][0]), _hegblom_loss_per_pass(tp, tp["modes"][0])
     assert la > 0.1 and lt < la / 5
+
+
+# ------------------------------------------------------------------------------------------------ Thibeault 1996
+# B. J. Thibeault et al., "Reduced optical scattering loss in vertical-cavity lasers using a thin (300 A) oxide
+# aperture," IEEE PTL 8, 593 (1996): 980 nm all-epitaxial bottom emitter; 18.5-period GaAs/AlAs bottom DBR graded over
+# 18 nm, 1-lambda Al0.3GaAs cavity with 3 InGaAs QWs, first top-DBR layer holding a 300 A oxide (or a quarter-wave
+# 800 A one), 3/4-lambda GaAs contact, 22-period Al0.9GaAs/GaAs top DBR, Au. Indices are fixed values at 980 nm.
+def _thibeault(D_um, oxide="300"):
+    lam, nG, nA, n9, n3, nQ = 980.0, 3.525, 2.95, 3.00, 3.38, 3.60
+    q = lambda n: lam / 4 / n
+
+    def F(name, n, t, typ="undoped"):
+        return Layer(name=name, index_mode="fixed", n_real=n, thickness=t, thickness_unit="nm", layer_type=typ)
+
+    def ap(L):
+        L.aperture = {"kind": "oxide", "clad_material": {"index_mode": "fixed", "n_real": 1.55, "n_imag": 0.0}}
+        return L
+
+    def grade(n1, n2):
+        return [F("grade", n1 + (n2 - n1) * (j + 0.5) / 3, 6.0) for j in range(3)]
+    if oxide == "300":
+        tc = (lam / 4 - 20 * nA) / n9 / 2 - 5
+        first = [F("Al0.9", n9, tc), ap(F("Al0.9 ox", n9, 5)), ap(F("AlAs ox", nA, 20)), ap(F("Al0.9 ox", n9, 5)),
+                 F("Al0.9", n9, tc)]
+    else:
+        first = [ap(F("AlAs ox", nA, q(nA)))]
+    qw = [F("sp", nG, 10), F("QW", nQ, 8, "active"), F("b", nG, 8), F("QW", nQ, 8, "active"), F("b", nG, 8),
+          F("QW", nQ, 8, "active"), F("sp", nG, 10)]
+    clad = (lam - sum(L.n_real * L.thickness for L in qw)) / n3 / 2
+    st = [F("phase", nG, 40.0), Group("top DBR", 22, [F("GaAs", nG, q(nG)), F("Al0.9", n9, q(n9))]),
+          F("contact", nG, 3 * q(nG))] + first + [F("Al0.3", n3, clad)] + qw + [F("Al0.3", n3, clad), F("AlAs", nA, 9.0),
+          Group("bottom DBR", 18, [F("AlAs", nA, q(nA) - 18)] + grade(nA, nG) + [F("GaAs", nG, q(nG) - 18)] + grade(nG, nA)),
+          F("AlAs", nA, q(nA) - 9)]
+    s = Structure(design_wavelength=lam, top=Layer(name="Au", material="Au", thickness=0), substrate=F("sub", nG, 0),
+                  stack=st)
+    s.aperture = {"enabled": True, "diameter_um": D_um, "full_solver": True, "full_modes": 1}
+    return s
+
+
+def test_thibeault_thin_oxide_scatters_far_less_than_a_quarter_wave_one():
+    # Fig. 3 at D = 2.3 um: theory 0.065 (300 A) and ~0.3 (800 A) % per pass; measured 0.14 and 0.61
+    planar = laser.analyze(aperture.region_structure(_thibeault(10), "core"), lam_guess=980.0)
+    per_pass = (2 - planar.R_top - planar.R_bottom) / 2
+    assert 1 - planar.R_bottom == pytest.approx(0.0056, abs=0.001)          # paper: T = 0.007
+    out = {}
+    for ox in ("300", "800"):
+        r = aperture.analyze(_thibeault(2.3, ox))
+        m = r["modes"][0]
+        out[ox] = 100 * (r["tau_core_ps"] / m["tau_full_ps"] - r["tau_core_ps"] / m["tau_ps"]) * per_pass
+    assert 0.06 < out["300"] < 0.15 and 0.28 < out["800"] < 0.61 and out["800"] > 3 * out["300"]
+
+
+# ------------------------------------------------------------------------------------------------ Noble 2000
+# M. J. Noble et al., "Optical physics of VCSEL tapered oxide apertures," Proc. SPIE 3944, 252 (2000), vector FEM:
+# U.Texas-like short cavity (26-period AlAs/GaAs bottom, 6-period ZnSe/MgF2 top, 40 nm oxide next to the QW between
+# the standing-wave peak and node, symmetric taper). Unpublished layer details are assumptions, so only the trends
+# of their Figs. 4 and 9 are tested: at a = 1 um a 1 um taper removes most of the edge loss, a longer taper raises
+# the threshold again (less lateral confinement), and Gamma_lat falls with the taper length.
+def _utexas(a_um, taper):
+    lam, nG, nA, nZ, nM, nQ = 980.0, 3.525, 2.95, 2.48, 1.38, 3.60
+    q = lambda n: lam / 4 / n
+
+    def F(name, n, t, typ="undoped"):
+        return Layer(name=name, index_mode="fixed", n_real=n, thickness=t, thickness_unit="nm", layer_type=typ)
+    ox = F("AlAs ox", nA, 40.0)
+    ox.aperture = {"kind": "oxide", "clad_material": {"index_mode": "fixed", "n_real": 1.55, "n_imag": 0.0}}
+    if taper:
+        ox.aperture["taper"] = {"length_um": taper, "profile": "linear"}
+    st = [Group("top", 6, [F("ZnSe", nZ, q(nZ)), F("MgF2", nM, q(nM))]), F("contact + cavity", nG, 135.0),
+          F("QW", nQ, 8.0, "active"), F("GaAs", nG, 10.8), ox, F("GaAs", nG, 84.2),
+          Group("bottom", 26, [F("AlAs", nA, q(nA)), F("GaAs", nG, q(nG))])]
+    s = Structure(design_wavelength=lam, top=F("air", 1.0, 0), substrate=F("GaAs", nG, 0), stack=st)
+    s.aperture = {"enabled": True, "diameter_um": 2 * a_um, "full_solver": True, "full_modes": 1}
+    return s
+
+
+def test_noble_tapered_aperture_trends():
+    g, gl = {}, {}
+    for t in (0.0, 1.0, 2.0):
+        m = aperture.analyze(_utexas(1.0, t))["modes"][0]
+        g[t], gl[t] = m["gth_full"], m["gamma_lat"]
+    assert g[1.0] < g[0.0] / 2 and g[2.0] > g[1.0]                  # Fig. 9: minimum near a 1 um taper
+    assert gl[0.0] > gl[1.0] > gl[2.0] and gl[1.0] == pytest.approx(0.73, abs=0.08)   # Fig. 4: ~0.88 / 0.73 / 0.62
