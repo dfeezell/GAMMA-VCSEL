@@ -631,3 +631,34 @@ def test_noble_tapered_aperture_trends():
         g[t], gl[t] = m["gth_full"], m["gamma_lat"]
     assert g[1.0] < g[0.0] / 2 and g[2.0] > g[1.0]                  # Fig. 9: minimum near a 1 um taper
     assert gl[0.0] > gl[1.0] > gl[2.0] and gl[1.0] == pytest.approx(0.73, abs=0.08)   # Fig. 4: ~0.88 / 0.73 / 0.62
+
+
+# Arafin et al., IEEE JSTQE 17, 1576 (2011): GaSb buried-tunnel-junction VCSELs at 2.3 um. Measured (extrapolated to
+# zero heating) LP01, LP11 and LP21/LP02 wavelengths vs BTJ diameter, digitized from Fig. 9 (about +-0.5 nm, +-0.1 um).
+# The layer stack is not published there, so this checks the lateral LP solver with the paper's own index step
+# (Delta n_eff / n_C = 2.4 %, n_C = 3.4, Hadley mapping): only lambda_C and one effective-diameter offset are fitted.
+_ARAFIN = {(0, 1): [(3.5, 2325), (4, 2329), (4.5, 2333), (5, 2335.5), (5.5, 2338), (6, 2342), (6.5, 2343.5), (7, 2344),
+                    (7.5, 2344), (8, 2346), (8.5, 2345.5), (9.5, 2349), (10, 2348), (10.5, 2349), (11.5, 2349.5),
+                    (12, 2350), (13, 2351), (14, 2351.5), (15, 2352), (16, 2352.5)],
+           (1, 1): [(6, 2330.5), (6.5, 2333), (7, 2335), (7.5, 2336), (8, 2338), (8.5, 2339.5), (9, 2342.5),
+                    (9.5, 2342.5), (10, 2341.5), (10.5, 2345.5), (11, 2346), (11.5, 2346), (12, 2347), (12.5, 2348),
+                    (14, 2348), (16, 2350.5)],
+           (2, 1): [(8, 2328), (9, 2333.5), (9.5, 2334.5), (10, 2336.5), (11, 2339.5), (11.5, 2339), (12.5, 2342),
+                    (13, 2342.5), (14, 2344), (16, 2347)]}
+
+
+def _arafin_residuals(lc, dnn, dD):
+    N = 3.4 ** 2
+    out = []
+    for (l, m), pts in _ARAFIN.items():
+        for D, y in pts:
+            modes = aperture._lp_modes_region((D - dD) * 500.0, lc, lc * (1 - dnn), N, N, max_modes=12)
+            lam = {(a, b): c for a, b, c, _, _ in modes}[(l, m)]
+            out.append(lam - y)
+    return np.array(out)
+
+
+def test_arafin_btj_mode_wavelengths_vs_diameter():
+    r = _arafin_residuals(2352.22, 0.024, 1.25)        # best fit of lambda_C and offset at the paper's 2.4 %
+    assert np.sqrt(np.mean(r ** 2)) < 1.3 and np.abs(r).max() < 3.0
+    assert np.sqrt(np.mean(_arafin_residuals(2352.22, 0.024, 0.0) ** 2)) > 2.5   # nominal diameters fit worse
