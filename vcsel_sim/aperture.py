@@ -14,7 +14,8 @@ Layer.aperture     = {"kind": "oxide" | "air_gap" | "tj_etched" | "tj_regrown" |
                       "core": "keep"|"remove"|"replace", "clad": "keep"|"remove"|"replace",
                       "core_material": {...}, "clad_material": {...},      # used where "replace"
                       "clad_thickness_nm": float | None,                   # e.g. oxide shrinkage; None = same
-                      "taper": {"length_um": float, "profile": "linear" | "parabolic"}}   # optional, see taper_of
+                      "taper": {"length_um": float, "profile": "linear" | "parabolic",
+                                "separate": bool}}                         # optional, see taper_of / joint_key
 A material spec is {"material", "x", "y"} (database model) or {"index_mode": "fixed", "n_real", "n_imag"}.
 
 Physics (references are cited in the Help tab and the manual):
@@ -52,6 +53,7 @@ Physics (references are cited in the Help tab and the manual):
 from __future__ import annotations
 
 import copy
+import json
 
 import numpy as np
 
@@ -262,6 +264,19 @@ def taper_of(L: Layer):
     return Lt, (prof if prof in TAPER_PROFILES else "linear")
 
 
+def joint_key(L: Layer, lam: float):
+    """Adjacent tapered aperture layers with the same key etch as one unit: one wedge through their combined
+    thickness, its tip in the middle of the combined stack (e.g. the n++ and p++ halves of one tunnel junction).
+    None = this layer tapers on its own: no taper, "separate" ticked, another outside thickness, or not replaced."""
+    t = taper_of(L)
+    if not t or ((L.aperture or {}).get("taper") or {}).get("separate"):
+        return None
+    core, clad, cm, km, tcl = layer_rule(L)
+    if clad != "replace" or (tcl is not None and abs(tcl - L.physical_thickness(lam)) > 1e-9):
+        return None
+    return (t, json.dumps(km, sort_keys=True))
+
+
 def taper_fraction(prof, s):
     """Converted fraction of the layer at normalized distance s = (r - D/2) / length from the tip (0 at the tip,
     1 at the full outside form). linear: a wedge; parabolic: a rounded tip whose distance from the tip grows as
@@ -284,9 +299,28 @@ def local_structure(s: Structure, g_of) -> Structure:
         K.thickness, K.thickness_unit = float(t), "nm"
         return K
 
+    def joint(run, g):
+        """One wedge of outside material, g x the combined thickness, centered in the run; each layer keeps
+        the parts of itself above and below it."""
+        ts = [L.physical_thickness(lam) for L in run]
+        T = sum(ts)
+        s0, s1 = 0.5 * T * (1 - g), 0.5 * T * (1 + g)
+        km = layer_rule(run[0])[3]
+        out, z = [], 0.0
+        for L, t in zip(run, ts):
+            z0, z1 = z, z + t
+            for a0, a1, rep in ((z0, min(z1, s0), False), (max(z0, s0), min(z1, s1), True), (max(z0, s1), z1, False)):
+                if a1 - a0 > 1e-9:
+                    out.append(_replaced(L, km, a1 - a0) if rep else plain(L, a1 - a0))
+            z = z1
+        return out
+
     def walk(items):
         new = []
-        for it in items:
+        i = 0
+        while i < len(items):
+            it = items[i]
+            i += 1
             if isinstance(it, Group):
                 it.children = walk(it.children)
                 new.append(it)
@@ -294,6 +328,24 @@ def local_structure(s: Structure, g_of) -> Structure:
             if not it.aperture:
                 new.append(it)
                 continue
+            key = joint_key(it, lam)
+            if key is not None:
+                run = [it]
+                while i < len(items) and not isinstance(items[i], Group) and items[i].aperture \
+                        and joint_key(items[i], lam) == key:
+                    run.append(items[i])
+                    i += 1
+                if len(run) > 1:
+                    g = float(g_of(it))
+                    if g <= 0.0:
+                        for L in run:
+                            L.aperture = None
+                        new.extend(run)
+                    elif g >= 1.0:
+                        new.extend(_replaced(L, layer_rule(L)[3], L.physical_thickness(lam)) for L in run)
+                    else:
+                        new.extend(joint(run, g))
+                    continue
             core, clad, cm, km, tcl = layer_rule(it)
             g = float(g_of(it))
             t = it.physical_thickness(lam)
@@ -750,11 +802,28 @@ def cross_section(s: Structure) -> dict:
             tp = taper_of(src)
             if tp:
                 r["ap"]["taper"] = {"length_um": tp[0], "profile": tp[1]}
+            jk = joint_key(src, lam)
+            if jk is not None:
+                r["_jk"] = json.dumps([list(jk[0]), jk[1]])
         rows.append(r)
         z += f.thickness_nm
     del lam
+    # adjacent layers that taper as one wedge share a "joint" id (the solver's local_structure does the same)
+    run = 0
+    for i, r in enumerate(rows):
+        jk = r.get("_jk")
+        if jk is None:
+            continue
+        prev = rows[i - 1].get("_jk") if i else None
+        nxt = rows[i + 1].get("_jk") if i + 1 < len(rows) else None
+        if jk == prev:
+            r["ap"]["joint"] = rows[i - 1]["ap"]["joint"]
+        elif jk == nxt:
+            run += 1
+            r["ap"]["joint"] = run
     for r in rows:
         r.pop("_src", None)
+        r.pop("_jk", None)
     return {"rows": rows, "top": {"name": s.top.name, "material": s.top.material},
             "substrate": {"name": s.substrate.name, "material": s.substrate.material,
                           "x": s.substrate.x, "y": s.substrate.y, "color": s.substrate.color,

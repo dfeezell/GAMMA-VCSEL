@@ -1,6 +1,6 @@
 /* Help & Theory text for the "Help & Theory" tab. */
 window.ABOUT_HTML = `
-<p class="note"><b>Version 3.122</b> (December 2026). This tab is a short summary. The full <a href="docs/GAMMA-VCSEL_Manual.pdf" target="_blank" rel="noopener">user manual (PDF)</a> covers operation, the physics, assumptions and limitations in detail.</p>
+<p class="note"><b>Version 3.123</b> (December 2026). This tab is a short summary. The full <a href="docs/GAMMA-VCSEL_Manual.pdf" target="_blank" rel="noopener">user manual (PDF)</a> covers operation, the physics, assumptions and limitations in detail.</p>
 <h2>Getting started</h2>
 <p>The quickest start is <b>File ▸ Templates</b>, grouped by material system (GaAs, InP, GaN). Each template follows a published device, and its <b>Design Notes</b> tab gives
 the source paper, the published layer values, and every choice made where the paper is silent (for example spacer thicknesses solved to put the wells on a standing-wave peak).
