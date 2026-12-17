@@ -160,7 +160,7 @@ function apLayersUI() {
       : clad === "remove" ? "absent" : "as entered";
     const thk = clad === "remove" || k === "air_gap" ? "" : `<div class="ap-thk" title="Thickness of this layer outside the aperture, if it differs from the layer as entered (e.g. oxide shrinkage: about 7% for Al0.98Ga0.02As and 12–13% for AlAs, Choquette et al. 1997). Blank = same as entered.">thickness <input type="number" step="any" min="0" data-k="clad_thickness_nm" value="${a.clad_thickness_nm ?? ""}" placeholder="same"> nm${a.clad_thickness_nm != null ? ` <button class="btn sm" data-act="same" title="Back to the thickness as entered">same as inside</button>` : ""}</div>`;
     const tp = a.taper || {}, tl = +tp.length_um > 0 ? tp.length_um : "";
-    const taper = core !== "keep" ? "" : `<div class="ap-thk" title="Tapered aperture: the layer changes gradually from as entered (at the tip, r = D/2, the measured aperture edge) to its full outside form at r = D/2 + taper length. Linear: a wedge. Parabolic: a rounded tip (thickness grows as the square root of the distance from the tip). Blank = abrupt.">taper <input type="number" step="any" min="0" data-k="taper.length_um" value="${tl}" placeholder="none" style="width:58px"> µm${tl !== "" ? ` <select data-k="taper.profile"><option value="linear" ${tp.profile !== "parabolic" ? "selected" : ""}>linear</option><option value="parabolic" ${tp.profile === "parabolic" ? "selected" : ""}>parabolic</option></select>` : ""}</div>`;
+    const taper = core !== "keep" ? "" : `<div class="ap-thk" title="Tapered aperture: the layer changes gradually from as entered (at the tip, r = D/2, the measured aperture edge) to its full outside form at r = D/2 + taper length. Linear: a wedge. Parabolic: a rounded tip (thickness grows as the square root of the distance from the tip). Blank = abrupt.">taper <input type="number" step="any" min="0" data-k="taper.length_um" value="${tl}" placeholder="none" style="width:58px"> µm${tl !== "" ? ` <select data-k="taper.profile"><option value="linear" ${tp.profile !== "parabolic" ? "selected" : ""}>linear</option><option value="parabolic" ${tp.profile === "parabolic" ? "selected" : ""}>parabolic</option></select> <label title="Adjacent aperture layers of the same type and taper are etched as one unit: one wedge through their combined thickness, its tip in the middle (for example the n++ and p++ halves of a tunnel junction). Tick to taper this layer on its own, its tip in its own middle."><input type="checkbox" data-k="taper.separate" ${tp.separate ? "checked" : ""}> on its own</label>` : ""}</div>`;
     h += `<tr data-id="${L._id}"><td class="ap-path">${subHTML(path)}</td><td><select data-k="kind" title="${esc((AP_KINDS.find((x) => x[0] === k) || AP_KINDS[5])[2])}">${AP_KINDS.map(([v, t, tip]) => `<option value="${v}" title="${esc(tip)}" ${v === k ? "selected" : ""}>${esc(t)}</option>`).join("")}</select>${taper}</td>`
       + `<td>${coreCell}</td><td>${cladCell}${thk}</td><td><button class="btn sm" data-act="rm" title="Remove this layer from the aperture">✕</button></td></tr>`;
   }
@@ -170,7 +170,7 @@ function apLayersUI() {
     tr.querySelector("[data-act=rm]").addEventListener("click", () => { delete L.aperture; apChanged(); apLayersUI(); });
     const same = tr.querySelector("[data-act=same]");
     if (same) same.addEventListener("click", () => { delete L.aperture.clad_thickness_nm; apChanged(); apLayersUI(); });
-    tr.querySelectorAll("[data-k]").forEach((el) => el.addEventListener("change", () => { apEdit(L, el.dataset.k, el.value); apChanged(); apLayersUI(); }));
+    tr.querySelectorAll("[data-k]").forEach((el) => el.addEventListener("change", () => { apEdit(L, el.dataset.k, el.type === "checkbox" ? el.checked : el.value); apChanged(); apLayersUI(); }));
   });
 }
 
@@ -179,6 +179,7 @@ function apEdit(L, key, val) {
   if (key === "kind") { L.aperture = { kind: val }; if (a.clad_thickness_nm != null) L.aperture.clad_thickness_nm = a.clad_thickness_nm; if (a.taper) L.aperture.taper = a.taper; return; }
   if (key === "taper.length_um") { const v = Number(val); if (val === "" || !(v > 0)) delete a.taper; else a.taper = Object.assign({ profile: "linear" }, a.taper, { length_um: v }); return; }
   if (key === "taper.profile") { a.taper = Object.assign({}, a.taper, { profile: val }); return; }
+  if (key === "taper.separate") { a.taper = Object.assign({}, a.taper); if (val) a.taper.separate = true; else delete a.taper.separate; return; }
   if (key === "core" || key === "clad") {
     a[key] = val;
     if (val === "replace" && !a[key + "_material"]) a[key + "_material"] = { material: "Air", x: 0, y: 0 };
@@ -698,7 +699,14 @@ function apXsSVG(xs, D, opts = {}) {
       const tOut = `outside: ${apXsMatName(ap.clad_material)} · ${fmt(ap.t_clad, 4)} nm`;
       out.push(poly(k, 0, a + Lt, span, fillIn, `inside: ${lab}`, red));
       if (Lt > 0) {          // the converted part grows from the tip, centered in the layer
-        const wedge = (rr) => { const [y0, y1] = span(rr), m = (y0 + y1) / 2, hh = gOf(ap, rr) * it.hOut / 2; return [m - hh, m + hh]; };
+        // layers that taper as one wedge (same joint id): the wedge is centered in their combined height
+        const run = ap.joint ? items.map((x, j) => j).filter((j) => items[j].kind === "row" && items[j].rows[0].ap && items[j].rows[0].ap.joint === ap.joint) : [k];
+        const wedge = (rr) => {
+          const g = geoAt(rr), [y0, y1] = span(rr), top = g[run[0]], bot = g[run[run.length - 1]] + hAt(items[run[run.length - 1]], rr);
+          const m = (top + bot) / 2, hh = gOf(ap, rr) * run.reduce((t, j) => t + items[j].hOut, 0) / 2;
+          const a0 = Math.max(y0, m - hh), a1 = Math.min(y1, m + hh);
+          return a1 > a0 ? [a0, a1] : [y0, y0];
+        };
         out.push(poly(k, a, a + Lt, wedge, fillOut, `taper (${ap.taper.profile}, ${fmt(Lt, 4)} µm): ${tOut}`, `stroke="#c92a2a" stroke-width="0.8"${air ? ' stroke-dasharray="3 2"' : ""}`));
       }
       out.push(poly(k, a + Lt + (Lt > 0 ? 0 : 1e-6 * Math.max(a, 1)), R, span, fillOut, tOut, red + (air ? ' stroke-dasharray="3 2"' : "")));

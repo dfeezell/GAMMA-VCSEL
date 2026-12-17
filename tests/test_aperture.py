@@ -453,7 +453,7 @@ def test_unpumped_well_absorption_is_added_once_per_layer_in_a_repeated_group():
     import json, os
     from vcsel_sim.structure import Structure
     from vcsel_sim import aperture as A
-    d = json.load(open(os.path.join(os.path.dirname(__file__), "..", "examples", "inp_1310nm_sb_dbr_ucsb.vcsel.json")))
+    d = json.loads(_TPL_1310.read_text())
     s = Structure.from_dict(d)
     wells = [f.layer for f in s.flatten() if f.layer.is_active]
     assert len(wells) == 5 and len({id(w) for w in wells}) == 1
@@ -752,3 +752,59 @@ def test_pillar_etched_past_the_active_layer_warns_about_the_full_solver_loss():
         if getattr(L, "aperture", None):
             L.aperture = {"kind": "custom", "clad_material": {"index_mode": "fixed", "n_real": 3.40, "n_imag": 0.0}}
     assert "etched past the active layer" not in " ".join(aperture.analyze(s)["warnings"])
+
+
+# Feezell et al. 2006 (the author's own 1D effective-index files): Δn_eff of an air gap at the tunnel junction of
+# the 1310 nm template, against its thickness (centered on the null) and the displacement of a 500 Å gap
+_TPL_1310 = pathlib.Path(__file__).parent.parent / "examples" / "inp_1310nm_sb_dbr_ucsb.vcsel.json"
+_FEEZELL_DN_T = {300: 0.00039, 400: 0.00096, 500: 0.00187, 600: 0.00318, 700: 0.00493, 800: 0.00713}
+_FEEZELL_DN_X = {0: 0.00187, 200: 0.00603, 400: 0.01612, 600: 0.0293, 800: 0.0429}
+
+
+def _feezell_gap(t_nm, x_nm=0.0, taper=None):
+    d = json.loads(_TPL_1310.read_text())
+    st = d["stack"]
+    i = [k for k, it in enumerate(st) if it.get("name") == "n-InP" and it.get("thickness") == 351.56][0]
+    new = dict(st[i + 1], name="gap", thickness=t_nm, layer_type="undoped", absorption_mode="manual", absorption=0,
+               aperture={"kind": "air_gap"})
+    total = st[i]["thickness"] + 35 + 15 + 50                      # n-InP + TJ + grade + 50 nm p-InP, kept
+    center = st[i]["thickness"] + 17.5 + x_nm                      # the template's TJ is centered on the null
+    st[i]["thickness"] = center - t_nm / 2
+    st[i + 1:i + 5] = [new, dict(st[i + 4], thickness=total - st[i]["thickness"] - t_nm)]
+    d["aperture"] = {"enabled": True, "diameter_um": 8.0}
+    return Structure.from_dict(d)
+
+
+def test_feezell_dn_eff_vs_gap_thickness_and_offset():
+    for t, ref in _FEEZELL_DN_T.items():
+        assert aperture.analyze(_feezell_gap(t / 10), with_threshold=False, max_modes=1)["dn_eff"] == pytest.approx(ref, rel=0.25)
+    for x, ref in _FEEZELL_DN_X.items():
+        assert aperture.analyze(_feezell_gap(50.0, x / 10), with_threshold=False, max_modes=1)["dn_eff"] == pytest.approx(ref, rel=0.15)
+
+
+def test_adjacent_tapered_layers_etch_as_one_wedge():
+    """The n++ and p++ halves of the TJ, both tapered air gaps, give exactly the taper of one 35 nm layer;
+    'on its own' tapers each layer separately (a different, steeper index profile near the tip)."""
+    def tj(merge, sep=False):
+        d = json.loads(_TPL_1310.read_text())
+        st = d["stack"]
+        for it in st:
+            if it.get("kind") != "group" and "TJ)" in it["name"]:
+                it.update(absorption_mode="manual", absorption=0, layer_type="undoped",
+                          aperture={"kind": "air_gap", "taper": {"length_um": 1.0, "profile": "linear", "separate": sep}})
+        if merge:
+            i = [k for k, it in enumerate(st) if "n++" in it.get("name", "")][0]
+            st[i]["thickness"] = 35.0
+            del st[i + 1]
+        d["aperture"] = {"enabled": True, "diameter_um": 8.0}
+        return aperture.analyze(Structure.from_dict(d), with_threshold=False, max_modes=1)
+    a, b, c = tj(False), tj(True), tj(False, True)
+    assert a["taper"]["dn_eff"] == pytest.approx(b["taper"]["dn_eff"], rel=1e-6, abs=1e-9)
+    assert a["modes"][0]["lambda"] == pytest.approx(b["modes"][0]["lambda"], abs=1e-6)
+    assert c["taper"]["dn_eff"][0] > 10 * a["taper"]["dn_eff"][0]
+    d = json.loads(_TPL_1310.read_text())
+    for it in d["stack"]:
+        if it.get("kind") != "group" and "TJ)" in it["name"]:
+            it["aperture"] = {"kind": "air_gap", "taper": {"length_um": 1.0}}
+    rows = [r for r in aperture.cross_section(Structure.from_dict(d))["rows"] if r.get("ap")]
+    assert len(rows) == 2 and rows[0]["ap"].get("joint") == rows[1]["ap"].get("joint") == 1      # drawn as one wedge
