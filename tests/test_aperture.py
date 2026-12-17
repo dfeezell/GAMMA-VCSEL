@@ -745,3 +745,10 @@ def test_pillar_etched_past_the_active_layer_warns_about_the_full_solver_loss():
     assert "etched past the active layer" in w
     s = _pillar(2.0, "cavity")
     assert "etched past the active layer" not in " ".join(aperture.analyze(s)["warnings"])   # full solver off
+    s = _pillar(2.0, "cavity")                                     # an aperture guiding the mode, wall far out
+    s.aperture.update(full_solver=True, full_modes=0, diameter_um=4.0)
+    s.aperture["mesa"]["diameter_um"] = 30.0
+    for L in s.stack:
+        if getattr(L, "aperture", None):
+            L.aperture = {"kind": "custom", "clad_material": {"index_mode": "fixed", "n_real": 3.40, "n_imag": 0.0}}
+    assert "etched past the active layer" not in " ".join(aperture.analyze(s)["warnings"])

@@ -836,6 +836,7 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
     tapered = [(p, L, taper_of(L)) for p, L in marked if taper_of(L)]
     Lt_um = max([t[0] for _, _, t in tapered], default=0.0)
     mesa = mesa_of(s)
+    deep_strong = False
     if not mesa and ((s.aperture or {}).get("mesa") or {}).get("enabled"):
         warns.append("Mesa sidewall is ticked but its diameter or etch depth is not set, so no mesa is included.")
     if mesa:
@@ -859,10 +860,7 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
                 z_act = z
                 break
             z += f.thickness_nm
-        if (s.aperture or {}).get("full_solver") and z_act is not None and dep_um * 1e3 > z_act and mr["d_eps"] < -0.5:
-            warns.append("The mesa is etched past the active layer into a strong index step: the full solver is "
-                         "scalar, and for such pillars (benchmarked against Lalanne et al. 2004) its mode wavelengths "
-                         "hold but its loss and photon lifetime do not (Q too high, increasingly so below ~4 µm).")
+        deep_strong = z_act is not None and dep_um * 1e3 > z_act and mr["d_eps"] < -0.5
     if guide != "guiding" and not mesa:
         res["note"] = ("No bound lateral modes: the aperture is anti-guiding (the core resonates at a shorter "
                        "wavelength than the cladding)." if guide == "anti-guiding" else
@@ -976,6 +974,16 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
         l01 = res["modes"][0]["lambda"]
         for md in res["modes"]:
             md["dlambda_01"] = l01 - md["lambda"]
+    if ap.get("full_solver") and res["modes"] and mesa and deep_strong:
+        n_chk = int(ap.get("full_modes") or 4)
+        touch = [m["name"] for m in res["modes"][:n_chk] if m.get("I_wall", 0.0) > 1e-3]
+        if touch:
+            warns.append("The mesa is etched past the active layer into a strong index step, and "
+                         + ", ".join(touch) + (" reaches" if len(touch) == 1 else " reach")
+                         + " its sidewall (|E|² there above 0.1% of the peak). The full solver is scalar: for such "
+                         "pillars (benchmarked against Lalanne et al. 2004) its mode wavelengths hold but its loss and "
+                         "photon lifetime do not (Q too high, increasingly so below ~4 µm). A mesa well outside the "
+                         "mode (an aperture guiding it, sidewall in the dark) is unaffected.")
     if ap.get("full_solver") and res["modes"]:
         try:
             _full_solve(s, res, core_s, clad_s, a_nm, rings if (tapered or mesa) else [], Lt_um,
