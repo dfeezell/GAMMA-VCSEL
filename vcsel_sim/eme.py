@@ -89,8 +89,14 @@ class LateralBasis:
 
 
 def _beta(b2):
-    b = np.sqrt(b2.astype(complex))
-    return np.where(b.imag < 0, -b, b)
+    """Forward propagation constant: decaying (Im b >= 0) for evanescent modes (Re b2 < 0), and Re b >= 0 for
+    propagating ones (Re b2 > 0), which then grow slightly in a gain slice. Flipping a propagating mode by the sign
+    of Im b alone turns it into a backward wave when Im b2 is a rounding error below zero; that is harmless in the
+    reflection recursion (r -> 1/r consistently), but in a non-uniform reference slice (a pillar etched through the
+    active layer) it inverts that mode's round-trip eigenvalue and gives |mu| > 1 in a passive cavity."""
+    b2 = b2.astype(complex)
+    b = np.sqrt(b2)                                   # principal root: Re b >= 0
+    return np.where((b2.real < 0) & (b.imag < 0), -b, b)
 
 
 # ------------------------------------------------------------------------------------------- the structure

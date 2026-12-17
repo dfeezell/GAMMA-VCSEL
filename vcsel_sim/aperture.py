@@ -853,6 +853,16 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
                          "mode wavelength and the power reaching the wall are the robust outputs.")
         if mr["through"]:
             warns.append("The etch depth reaches below the whole stack.")
+        z, z_act = 0.0, None
+        for f in core_s.flatten():
+            if f.layer.is_active:
+                z_act = z
+                break
+            z += f.thickness_nm
+        if (s.aperture or {}).get("full_solver") and z_act is not None and dep_um * 1e3 > z_act and mr["d_eps"] < -0.5:
+            warns.append("The mesa is etched past the active layer into a strong index step: the full solver is "
+                         "scalar, and for such pillars (benchmarked against Lalanne et al. 2004) its mode wavelengths "
+                         "hold but its loss and photon lifetime do not (Q too high, increasingly so below ~4 µm).")
     if guide != "guiding" and not mesa:
         res["note"] = ("No bound lateral modes: the aperture is anti-guiding (the core resonates at a shorter "
                        "wavelength than the cladding)." if guide == "anti-guiding" else

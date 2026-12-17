@@ -17,7 +17,7 @@ import numpy as np
 import pytest
 
 from vcsel_sim import aperture, laser
-from vcsel_sim.bessel import jn, kn
+from vcsel_sim.bessel import jn, kn, kn_scaled
 from vcsel_sim.structure import Structure, Layer, Group
 
 EX = pathlib.Path(__file__).resolve().parents[1] / "examples"
@@ -662,3 +662,86 @@ def test_arafin_btj_mode_wavelengths_vs_diameter():
     r = _arafin_residuals(2352.22, 0.024, 1.25)        # best fit of lambda_C and offset at the paper's 2.4 %
     assert np.sqrt(np.mean(r ** 2)) < 1.3 and np.abs(r).max() < 3.0
     assert np.sqrt(np.mean(_arafin_residuals(2352.22, 0.024, 0.0) ** 2)) > 2.5   # nominal diameters fit worse
+
+
+# Lalanne, Hugonin & Gerard, Appl. Phys. Lett. 84, 4726 (2004): GaAs/AlAs micropillar (9 / 25 pairs, lambda GaAs
+# spacer, n 3.495 / 2.94 at 950 nm), etched all the way down to the substrate. Planar Q = 872 in the paper.
+def _pillar(d_um, depth="all"):
+    lam, nG, nA = 950.0, 3.495, 2.94
+    qG, qA, h = lam / 4 / nG, lam / 4 / nA, lam / nG
+
+    def F(name, n, t, typ="undoped"):
+        return Layer(name=name, index_mode="fixed", n_real=n, thickness=t, thickness_unit="nm", layer_type=typ)
+    sp = F("spacer", nG, h / 2 - 0.5)
+    sp.aperture = {"kind": "custom"}                          # no index step: the pillar wall does the guiding
+    st = [Group("top", 9, [F("GaAs", nG, qG), F("AlAs", nA, qA)]), sp, F("QW", nG, 1.0, "active"),
+          F("spacer", nG, h / 2 - 0.5), Group("bottom", 25, [F("AlAs", nA, qA), F("GaAs", nG, qG)])]
+    s = Structure(design_wavelength=lam, top=F("air", 1.0, 0), substrate=F("GaAs", nG, 0), stack=st)
+    dep = {"all": 34 * (qG + qA) + h + 0.1, "cavity": 9 * (qG + qA) + h + 1.0}[depth]
+    s.aperture = {"enabled": True, "diameter_um": 0.98 * d_um,
+                  "mesa": {"enabled": True, "diameter_um": d_um, "etch_depth_um": dep / 1e3,
+                           "fill": {"index_mode": "fixed", "n_real": 1.0, "n_imag": 0.0}}}
+    return s
+
+
+def test_pillar_planar_q_matches_lalanne():
+    a = laser.analyze(_pillar(50.0), 950.0)
+    assert 2 * np.pi * 2.99792458e5 * a.lifetime_ps / a.wavelength == pytest.approx(872, rel=0.01)
+
+
+def test_full_solver_round_trip_is_passive_when_the_etch_passes_the_active_layer():
+    """Regression: a propagating mode whose beta^2 had a rounding-error negative imaginary part was flipped into a
+    backward wave; in a non-uniform reference slice that inverted its round-trip eigenvalue (|mu| up to ~5 with no
+    gain). Every round-trip eigenvalue of a passive cavity must have |mu| <= 1."""
+    from vcsel_sim import eme
+    s = _pillar(2.0, "cavity")
+    core_s, clad_s = aperture.region_structure(s, "core"), aperture.region_structure(s, "clad")
+    split, n_above = aperture._flat_split(clad_s, s.aperture["mesa"]["etch_depth_um"] * 1e3)
+    split.stack = [aperture._replaced(L, s.aperture["mesa"]["fill"], float(L.thickness)) if i < n_above else L
+                   for i, L in enumerate(split.stack)]
+    zones = [(980.0, laser.Model(core_s)), (1000.0, laser.Model(clad_s)), (np.inf, laser.Model(split))]
+    B = eme.LateralBasis(0, 7000.0, cells=486, n_modes=77)
+    cav = eme.Cavity(zones, 0, B)
+    assert cav._slices_at(950.0, 0.0)[0][cav.ref][1] is not None    # the reference slice is non-uniform
+    for lam in (949.5, 950.0, 950.5):
+        mu, _, _ = cav.round_trip(lam, 0.0)
+        assert np.abs(mu).max() < 1.0
+
+
+def test_beta_branch():
+    from vcsel_sim import eme
+    b = eme._beta(np.array([4.0 - 1e-14j, 4.0 - 0.1j, -4.0 - 0.1j, -4.0 + 0.1j]))
+    assert b[0].real > 0 and b[1].real > 0 and b[1].imag < 0         # propagating: forward (grows with gain)
+    assert b[2].imag > 0 and b[3].imag > 0                            # evanescent: decays
+
+
+# Feezell et al., IEEE J. Quantum Electron. 42, 494 (2006), Fig. 5(a): LP01 mode diameter (1/e^2 of the intensity)
+# vs aperture diameter for an index step dn_eff at 1304 nm (scalar finite-difference solution, n ~ 3.2).
+_FEEZELL_5A = {0.005: [5.84, 6.47, 7.06, 7.84, 8.47, 9.18, 9.91, 10.59],
+               0.01: [4.97, 5.72, 6.38, 7.18, 7.86, 8.57, 9.25, 10.10],
+               0.05: [4.07, 4.84, 5.57, 6.38, 7.09, 7.86, 8.49, 9.30],
+               0.1: [3.87, 4.67, 5.40, 6.18, 6.86, 7.64, 8.32, 9.08]}
+
+
+def test_feezell_mode_diameter_vs_aperture():
+    err = []
+    for dn, ys in _FEEZELL_5A.items():
+        for D, y in zip(range(5, 13), ys):
+            V = np.pi * D * 1e3 / 1304.0 * np.sqrt(3.2 ** 2 - (3.2 - dn) ** 2)
+            _, _, u, w = aperture.lp_modes_V(V, lmax=0)[0]
+            r = np.linspace(0, 2 * D, 20001)
+            a = D / 2
+            I = np.where(r <= a, jn(0, u * r / a) ** 2, (jn(0, u) * kn_scaled(0, np.maximum(w * r / a, 1e-12))
+                                                         * np.exp(-w * (r / a - 1)) / kn_scaled(0, w)) ** 2)
+            err.append(2 * r[np.argmax(I < np.exp(-2))] - y)
+    err = np.array(err)
+    assert np.sqrt(np.mean(err ** 2)) < 0.15 and np.abs(err).max() < 0.3
+
+
+def test_pillar_etched_past_the_active_layer_warns_about_the_full_solver_loss():
+    s = _pillar(2.0, "cavity")
+    s.aperture.update(full_solver=True, full_modes=0)
+    w = " ".join(aperture.analyze(s)["warnings"])
+    assert "etched past the active layer" in w
+    s = _pillar(2.0, "cavity")
+    assert "etched past the active layer" not in " ".join(aperture.analyze(s)["warnings"])   # full solver off
