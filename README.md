@@ -4,7 +4,7 @@ A browser-based design tool for vertical-cavity surface-emitting lasers (VCSELs)
 replacement for the old *Vertical* program. Build a layer stack, and it computes the threshold gain,
 the standing-wave field, the gain and loss budget, and the mirror reflectance.
 
-**Use it online:** https://dfeezell.github.io/vcsel-sim/ (nothing to install; the first load takes about 10 s
+**Use it online:** https://dfeezell.github.io/GAMMA-VCSEL/ (nothing to install; the first load takes about 10 s
 while the Python engine downloads into the browser).
 
 ![screenshot](docs/screenshot.png)
