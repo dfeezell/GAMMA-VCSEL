@@ -808,3 +808,83 @@ def test_adjacent_tapered_layers_etch_as_one_wedge():
             it["aperture"] = {"kind": "air_gap", "taper": {"length_um": 1.0}}
     rows = [r for r in aperture.cross_section(Structure.from_dict(d))["rows"] if r.get("ap")]
     assert len(rows) == 2 and rows[0]["ap"].get("joint") == rows[1]["ap"].get("joint") == 1      # drawn as one wedge
+
+
+# ------------------------------------------------------------------------------------------------ Fryslie 2013
+# S. T. M. Fryslie, M.S. thesis, U. Illinois (2013): 850 nm, 3 x 6 nm GaAs QWs, 1-lambda Al0.3 cavity, 22 / 34 pairs
+# Al0.12/Al0.9 GaAs DBRs, one 30 nm Al0.98 oxide between the cavity and the top DBR (taken at the cavity side of the
+# first Al0.9 layer; graded interfaces omitted), square apertures. Measured LP01-LP11 splitting (Fig. 4.5):
+# 1.12 nm at 3.5 um, 0.48 nm at 6 um. Nothing fitted: the measurement must lie between the splitting computed with
+# D = side length and D = equal-area circle (1.128 x side), within 10%.
+def _fryslie(D_um):
+    from vcsel_sim import materials as M
+    lam = 850.0
+    n = lambda x: M.index("AlGaAs_Gehrsitz", lam, x).real
+
+    def A(name, x, t, unit="nm", typ="undoped"):
+        return Layer(name=name, material="AlGaAs_Gehrsitz", x=x, thickness=t, thickness_unit=unit, layer_type=typ)
+
+    def Q(name):
+        return Layer(name=name, index_mode="fixed", n_real=3.65, thickness=6.0, thickness_unit="nm", layer_type="active")
+    ox = A("Al0.98 oxide", 0.98, 30.0)
+    ox.aperture = {"kind": "oxide"}
+    act = [Q("QW"), A("b", 0.3, 8.0), Q("QW"), A("b", 0.3, 8.0), Q("QW")]
+    tc = (lam - 3 * 6.0 * 3.65 - 2 * 8.0 * n(0.3)) / n(0.3) / 2
+    st = [Group("top", 21, [A("Al0.12", 0.12, 0.25, "waves"), A("Al0.9", 0.9, 0.25, "waves")]),
+          A("Al0.12", 0.12, 0.25, "waves"), A("Al0.9", 0.9, (lam / 4 - 30.0 * n(0.98)) / n(0.9)), ox,
+          A("cav", 0.3, tc)] + act + [A("cav", 0.3, tc),
+          Group("bottom", 34, [A("Al0.9", 0.9, 0.25, "waves"), A("Al0.12", 0.12, 0.25, "waves")])]
+    s = Structure(design_wavelength=lam, top=Layer(name="air", material="Air", thickness=0),
+                  substrate=Layer(name="GaAs", index_mode="fixed", n_real=3.65, thickness=0), stack=st)
+    s.aperture = {"enabled": True, "diameter_um": D_um, "full_solver": True, "full_modes": 2}
+    return s
+
+
+@pytest.mark.parametrize("side, measured", [(3.5, 1.12), (6.0, 0.48)])
+def test_fryslie_measured_mode_splitting(side, measured):
+    split = []
+    for D in (side, 1.1284 * side):
+        m = aperture.analyze(_fryslie(D))["modes"]
+        split.append(m[0]["lambda_full"] - m[1]["lambda_full"])
+    assert 0.9 * split[1] < measured < 1.1 * split[0]
+
+
+# ------------------------------------------------------------------------------------------------ sidewall roughness
+def _hs_mesa(sigma=None, lc=None, Dm=6.0):
+    d = json.loads((pathlib.Path(__file__).parent.parent / "examples" / "gaas_850nm_high_speed_chalmers.vcsel.json").read_text())
+    for L in d["stack"]:
+        if L.get("kind") != "group" and "oxide aperture" in L.get("name", ""):
+            L["aperture"] = {"kind": "oxide"}
+    m = {"enabled": True, "diameter_um": Dm, "etch_depth_um": 3.5, "fill": {"material": "Air"}}
+    if sigma is not None:
+        m["roughness"] = {"sigma_nm": sigma, "lc_nm": lc}
+    d["aperture"] = {"enabled": True, "diameter_um": 4.0, "mesa": m}
+    from vcsel_sim import api
+    return api._structure(json.dumps(d))
+
+
+def test_sidewall_roughness_off_changes_nothing_and_scales_with_sigma_squared():
+    smooth = aperture.analyze(_hs_mesa())["modes"][0]
+    zero = aperture.analyze(_hs_mesa(0.0, 50.0))["modes"][0]
+    assert "alpha_rough" not in smooth and "alpha_rough" not in zero and zero["gth"] == smooth["gth"]
+    a5 = aperture.analyze(_hs_mesa(5.0, 50.0))["modes"][0]
+    a10 = aperture.analyze(_hs_mesa(10.0, 50.0))["modes"][0]
+    assert a10["alpha_rough"] == pytest.approx(4 * a5["alpha_rough"], rel=1e-9) and a5["alpha_rough"] > 0
+    # the loss enters tau_p and g_th consistently (g_th scales with the total loss rate)
+    rate = 1 / a5["tau_ps"] - 1 / smooth["tau_ps"]
+    assert a5["gth"] == pytest.approx(smooth["gth"] * (1 + rate * smooth["tau_ps"]), rel=1e-9)
+    assert a5["alpha_rough"] == pytest.approx(rate * 3.5 / aperture.C_NM_PS * 1e7, rel=0.2)     # n_g ~ 3.5
+    with pytest.raises(ValueError):
+        aperture.analyze(_hs_mesa(5.0, None))
+
+
+def test_sidewall_roughness_correlation_factor_limits():
+    # Lc -> 0: Rayleigh limit, both polarizations radiate fully; long Lc with the source's vertical wave number
+    # beyond what the fill can radiate (phase mismatch, as in Payne & Lacey 1994): strongly suppressed
+    Fn, Ft = aperture._rough_F(1.0, 1e-3, 2 * np.pi * 3.3 / 850, 850.0)
+    assert Fn == pytest.approx(1, abs=1e-3) and Ft == pytest.approx(1, abs=1e-3)
+    Fn2, Ft2 = aperture._rough_F(1.0, 400.0, 2 * np.pi * 3.3 / 850, 850.0)
+    assert Fn2 < 1e-3 and Ft2 < 1e-3
+    # a closer wall scatters more
+    assert aperture.analyze(_hs_mesa(5.0, 50.0, 5.0))["modes"][0]["alpha_rough"] > \
+        2 * aperture.analyze(_hs_mesa(5.0, 50.0, 6.0))["modes"][0]["alpha_rough"]

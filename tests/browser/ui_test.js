@@ -366,6 +366,15 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
       await p.selectOption('#ap-mesa-fill select[data-k="fill.material"]', "__fixed"); await idle(p, 800);
       const b = await p.evaluate(() => ({ e: AP.err, n: S.design.aperture.mesa.fill.n_real, d: AP.res && AP.res.mesa && AP.res.mesa.d_eps }));
       ok(!b.e && b.n === 1.54 && b.d > m.d && b.d < 0, "aperture", `mesa fill n = 1.54: ${JSON.stringify(b)}`);
+      // sidewall roughness: off while sigma is blank; sigma + Lc add a loss column; blank again removes it
+      ok(await p.evaluate(() => !(AP.res.mesa && AP.res.mesa.roughness) && ![...document.querySelectorAll("#ap-out th")].some((x) => /Sidewall loss/.test(x.textContent))), "aperture", "sidewall roughness should be off while σ is blank");
+      await p.fill("#ap-mesa-lc", "50"); await p.press("#ap-mesa-lc", "Enter"); await p.fill("#ap-mesa-sig", "5"); await p.press("#ap-mesa-sig", "Enter"); await idle(p, 1000);
+      const rg = await p.evaluate(() => ({ e: AP.err, r: AP.res && AP.res.mesa && AP.res.mesa.roughness, a: AP.res && AP.res.modes[0] && AP.res.modes[0].alpha_rough,
+        th: [...document.querySelectorAll("#ap-out th")].some((x) => /Sidewall loss/.test(x.textContent)), saved: JSON.stringify(S.design.aperture.mesa.roughness) }));
+      ok(!rg.e && rg.r && rg.r.sigma_nm === 5 && rg.r.lc_nm === 50 && rg.a > 0 && rg.th && rg.saved === '{"sigma_nm":5,"lc_nm":50}', "aperture", `sidewall roughness: ${JSON.stringify(rg)}`);
+      await p.fill("#ap-mesa-sig", ""); await p.press("#ap-mesa-sig", "Enter"); await idle(p, 1000);
+      ok(await p.evaluate(() => !AP.err && !(AP.res.mesa && AP.res.mesa.roughness) && !(AP.res.modes[0] && "alpha_rough" in AP.res.modes[0])), "aperture", "blank σ should turn sidewall roughness off");
+      await p.fill("#ap-mesa-lc", ""); await p.press("#ap-mesa-lc", "Enter"); await idle(p, 600);
       await checkArea(p, "aperture (mesa)", "#tab-aperture", "ap_mesa");
       await p.uncheck("#ap-mesa-on"); await idle(p, 600);
       ok(await p.evaluate(() => !AP.res.mesa && !AP.err && S.design.aperture.mesa && S.design.aperture.mesa.enabled === false && S.design.aperture.mesa.diameter_um === 8), "aperture", "mesa off did not restore the open cladding (or lost the mesa settings)");

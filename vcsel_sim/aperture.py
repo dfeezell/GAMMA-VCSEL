@@ -179,6 +179,59 @@ def aperture_layers(s: Structure):
 
 
 # ---------------------------------------------------------------------------------------- mesa (pillar) sidewall
+def roughness_of(s: Structure):
+    """(sigma_nm, lc_nm) of the sidewall roughness, or None (off) when the mesa is off or sigma is not set."""
+    m = (s.aperture or {}).get("mesa") or {}
+    r = m.get("roughness") or {}
+    try:
+        sg, lc = float(r.get("sigma_nm") or 0.0), float(r.get("lc_nm") or 0.0)
+    except (TypeError, ValueError):
+        return None
+    if not (m.get("enabled") and sg > 0):
+        return None
+    if not lc > 0:
+        raise ValueError("Sidewall roughness: enter a correlation length L_c (nm) as well as the RMS roughness σ.")
+    return sg, lc
+
+
+def _rough_F(nb, lc_nm, beta, lam, nth=96, nph=96):
+    """Share of the Rayleigh-limit power that a rough sheet radiates when its roughness has a Gaussian correlation
+    exp(-d^2/Lc^2) (spectrum ~ exp(-q^2 Lc^2/4)): average over the dipole pattern (1 - (e.k)^2) for a field along the
+    wall normal and along the wall tangent, with the source carrying the cavity's vertical wave number beta (standing
+    wave: +beta and -beta give the same). Returns (F_normal, F_tangent); both -> 1 for Lc -> 0."""
+    kb = 2 * np.pi * nb / lam
+    th = (np.arange(nth) + 0.5) * np.pi / nth
+    ph = (np.arange(nph) + 0.5) * 2 * np.pi / nph
+    T, P = np.meshgrid(th, ph, indexing="ij")
+    kx, ky, kz = np.sin(T) * np.cos(P), np.sin(T) * np.sin(P), np.cos(T)      # x: wall normal, y: tangent, z: axis
+    q2 = (kb * ky) ** 2 + (kb * kz - beta) ** 2
+    filt = np.exp(-q2 * lc_nm ** 2 / 4)
+    dO = np.sin(T) * (np.pi / nth) * (2 * np.pi / nph) * 3 / (8 * np.pi)
+    return float(np.sum((1 - kx ** 2) * filt * dO)), float(np.sum((1 - ky ** 2) * filt * dO))
+
+
+def sidewall_rate(sigma_nm, lc_nm, lam, R_nm, lat, rough_z, n_fill):
+    """Scattering rate (1/ps) of a mode by a rough mesa sidewall, first-order volume-current method (Kuznetsov &
+    Haus 1983, Little & Chu 1996, Borselli et al. 2005): the roughness is a sheet of polarization
+    eps0 (eps - eps_fill) E dr at r = R over the etched layers, each patch radiating as a dipole into the fill medium:
+        1/tau = w^4 n_b / (6 pi c^3) * sigma^2 pi Lc^2 * [R Phi(R)^2 / int Phi^2 r dr]
+                * sum_etched W_j (eps_j - eps_f)^2 [F_t + (eps_j / eps_f) F_n] / 2 / sum_all W_j eps_j
+    with W_j the cladding stack's |E|^2 share of layer j and F the correlation-length factors (_rough_F). Around the
+    wall the transverse field is on average half tangential, half normal to it; the normal part is taken from the
+    continuous D (Johnson et al. 2005: the naive eps E source misjudges high-contrast walls), i.e. its source power
+    is the inside value times eps_j / eps_f (geometric mean of the fields on the two sides)."""
+    w = 2 * np.pi * C_NM_PS / lam
+    nb = max(float(n_fill), 1.0)
+    acc = 0.0
+    for Wj, ej in zip(rough_z["W"], rough_z["eps"]):
+        if Wj <= 0:
+            continue
+        beta = 2 * np.pi * np.sqrt(max(ej, 1e-12)) / lam
+        Fn, Ft = _rough_F(nb, lc_nm, beta, lam)
+        acc += Wj * (ej - n_fill ** 2) ** 2 * 0.5 * (Ft + ej / n_fill ** 2 * Fn)
+    return float(w ** 4 * nb / (6 * np.pi * C_NM_PS ** 3) * sigma_nm ** 2 * np.pi * lc_nm ** 2 * lat * acc / rough_z["norm"])
+
+
 def mesa_of(s: Structure):
     """(diameter_um, etch_depth_um, fill spec) of the mesa, or None when there is no mesa."""
     m = (s.aperture or {}).get("mesa") or {}
@@ -237,7 +290,10 @@ def mesa_region(clad_s: Structure, depth_nm: float, fill: dict, lam_clad: float)
     eps_f = nf.real ** 2 - nf.imag ** 2
     d_eps = float(np.sum(W[:n_above] * (eps_f - eps[:n_above])))
     stop = split.stack[n_above].name if n_above < len(split.stack) else "(below the stack: into the substrate)"
+    # for sidewall roughness: the etched layers' |E|^2 shares, permittivities and the stack's energy norm
+    rough_z = {"W": W[:n_above].tolist(), "eps": eps[:n_above].tolist(), "norm": float(np.sum(W * eps))}
     return {"d_eps": d_eps, "eps_fill": float(eps_f), "n_fill": float(nf.real), "etched_share": float(W[:n_above].sum()),
+            "_rough_z": rough_z,
             "stack_nm": float(total), "ends_in": stop, "through": depth_nm >= total - 1e-6}
 
 
@@ -992,6 +1048,7 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
             if mesa:
                 mode["p_wall"] = float(w2[r > Rm_nm].sum() / w2.sum())          # power beyond the sidewall
                 mode["I_wall"] = float(np.interp(Rm_nm, r, phi ** 2) / np.max(phi ** 2))   # |E|^2 at the wall / peak
+                mode["_lat_wall"] = float(Rm_nm * np.interp(Rm_nm, r, phi ** 2) / np.sum(phi ** 2 * vol))
             if th is not None:
                 mode["gth"] = _mode_threshold(mc, th, gw, wim_out)
             res["modes"].append(mode)
@@ -1059,8 +1116,27 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
                         (Rm_nm, mr) if mesa else None, int(ap.get("full_modes") or 4), alpha_w, mc, warns)
         except Exception as e:                                            # Stage A results still stand
             warns.append(f"Full (edge-loss) solver failed: {e}")
+    rough = roughness_of(s) if mesa else None
+    if rough:
+        sg, lcr = rough
+        for md in res["modes"]:
+            if "_lat_wall" not in md:
+                continue
+            rate = sidewall_rate(sg, lcr, md["lambda"], Rm_nm, md["_lat_wall"], mr["_rough_z"], mr["n_fill"])
+            ng = res.get("ng_core") or 3.5
+            md["alpha_rough"] = float(rate * ng / C_NM_PS * 1e7)                       # 1/ps -> cm^-1
+            for tk, gk in (("tau_ps", "gth"), ("tau_full_ps", "gth_full")):
+                t0 = md.get(tk)
+                if t0 and np.isfinite(t0) and t0 > 0:
+                    if md.get(gk) is not None and np.isfinite(md[gk]):
+                        md[gk] = float(md[gk] * (1 + rate * t0))       # threshold gain scales with the total loss rate
+                    md[tk] = float(1 / (1 / t0 + rate))
+        res["mesa"]["roughness"] = {"sigma_nm": sg, "lc_nm": lcr, "n_radiated": max(mr["n_fill"], 1.0)}
+    if mesa:
+        res["mesa"].pop("_rough_z", None)
     for md in res["modes"]:
         md.pop("_phi", None)
+        md.pop("_lat_wall", None)
     if diameters:
         names = list(curve_names or []) or [m["name"] for m in res["modes"][:8]] or ["LP01"]
         curves = {n: [] for n in names}
