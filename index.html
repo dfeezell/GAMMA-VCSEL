@@ -10,7 +10,7 @@
 <meta name="description" content="Browser-based 1D transfer-matrix VCSEL design tool: layer stacks, threshold gain, standing-wave field, mirror reflectance.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="web/app.css?v=3.128">
+<link rel="stylesheet" href="web/app.css?v=3.129">
 <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
 </head>
@@ -345,8 +345,8 @@
         <label title="Diameter of the mesa (pillar) at the depth of the aperture">Mesa diameter <input type="number" id="ap-mesa-d" step="any" min="0" style="width:64px"> µm</label>
         <label title="Etch depth measured from the top surface of the stack (outside the aperture)">Etch depth <input type="number" id="ap-mesa-dep" step="any" min="0" style="width:64px"> µm</label>
         <span id="ap-mesa-fill"></span>
-        <label title="RMS roughness σ of the etched sidewall (e.g. from SEM or AFM). Blank or 0 = smooth wall (off)">Sidewall roughness σ <input type="number" id="ap-mesa-sig" step="any" min="0" style="width:52px"> nm</label>
-        <label title="Correlation length L_c of the sidewall roughness (Gaussian correlation), needed when σ is set">L<sub>c</sub> <input type="number" id="ap-mesa-lc" step="any" min="0" style="width:52px"> nm</label>
+        <label title="σ: RMS roughness of the etched sidewall, i.e. how far the wall wanders in and out of a smooth cylinder (σ = 5 nm: about ±5 nm). From SEM or AFM of the sidewall; dry-etched III–V walls are typically a few nm to 10–20 nm. Blank or 0 = smooth wall (off). The loss grows as σ²."><span>Sidewall roughness σ</span> <input type="number" id="ap-mesa-sig" step="any" min="0" style="width:52px"> nm</label>
+        <label title="Correlation length: how far along the wall the roughness stays correlated, i.e. the typical width of one bump (Gaussian correlation). Typically tens to a few hundred nm. Needed when σ is set. Short bumps scatter more as they widen (∝ Lc²); undulations much longer than λ/n hardly scatter at all."><span>L<sub>c</sub></span> <input type="number" id="ap-mesa-lc" step="any" min="0" style="width:52px"> nm</label>
         <span class="hint">Etched from the top surface down and filled (air, a polymer such as BCB n ≈ 1.54, or a dielectric). The modes then see the sidewall; the table gives each mode’s power at the wall. Roughness σ and L<sub>c</sub> (optional, off when σ is blank) add each mode's sidewall scattering loss.</span>
       </div>
       <div class="plot-opts">
@@ -418,14 +418,14 @@
 </dialog>
 <div id="toast" class="toast"></div>
 
-<script src="web/about.js?v=3.128"></script>
-<script src="web/stackviz.js?v=3.128"></script>
-<script src="web/app.js?v=3.128"></script>
-<script src="web/editor.js?v=3.128"></script>
-<script src="web/sweep.js?v=3.128"></script>
-<script src="web/active.js?v=3.128"></script>
-<script src="web/retarget.js?v=3.128"></script>
-<script src="web/measured.js?v=3.128"></script>
-<script src="web/aperture.js?v=3.128"></script>
+<script src="web/about.js?v=3.129"></script>
+<script src="web/stackviz.js?v=3.129"></script>
+<script src="web/app.js?v=3.129"></script>
+<script src="web/editor.js?v=3.129"></script>
+<script src="web/sweep.js?v=3.129"></script>
+<script src="web/active.js?v=3.129"></script>
+<script src="web/retarget.js?v=3.129"></script>
+<script src="web/measured.js?v=3.129"></script>
+<script src="web/aperture.js?v=3.129"></script>
 </body>
 </html>
