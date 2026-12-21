@@ -655,6 +655,105 @@ def _mesa_modes(a_nm, Lt_nm, rings, lc, lcl, Nc, Ncl, Rm_nm, d_eps, max_modes=12
     return found[:max_modes]
 
 
+# ---------------------------------------------------------------------------------------- leaky modes
+LEAKY_MIN_CORE = 0.2          # a leaky mode keeps at least this fraction of its (physical-domain) power in the core
+LEAKY_SPAN = 1.04             # and its mu stays within 4% of the core's (2% in wavelength)
+
+
+def _leaky_grid(a_nm, Lt_nm, lc, lcl, Ncl, coarse=1.0, a_max_nm=None):
+    """Grid for the anti-guided (leaky) lateral problem: physical region, then a perfectly matched layer.
+    q = lateral wave number of the radiation in the cladding at the core resonance (it leaves at that rate)."""
+    q = 2 * np.pi * np.sqrt(max(Ncl * (1 / lc ** 2 - 1 / lcl ** 2), 1e-30))
+    lq = 2 * np.pi / q
+    a_ref = max(a_nm, a_max_nm or 0.0)
+    Rp = a_ref + Lt_nm + max(3.0 * lq, 1500.0, 0.5 * a_ref)
+    Lp = max(2.0 * lq, 1000.0)
+    h = min(lq / 24.0, a_nm / 40.0, 60.0) * coarse
+    n = int(min(max(np.ceil((Rp + Lp) / h), 200), 1600 if coarse == 1.0 else 700))
+    faces = np.linspace(0.0, Rp + Lp, n + 1)
+    t = np.clip((faces - Rp) / Lp, 0.0, None)
+    sig = 14.0 / (q * Lp)                       # |field| falls by ~e^-14 across the layer (one way)
+    fz = faces + 1j * sig * Lp * t ** 3
+    return faces, fz, Rp, q
+
+
+def _fv_operator_c(faces, fz, regions, a_nm, l):
+    """_fv_operator with complex (PML-stretched) cell geometry fz; the materials are averaged over the physical
+    cells. Complex-symmetric. Returns (C, Bm, r_phys, mass, inside, vol_phys)."""
+    rm, rp = fz[:-1], fz[1:]
+    r = 0.5 * (rm + rp)
+    wdt = rp - rm
+    vol = 0.5 * (rp ** 2 - rm ** 2)
+    pm, pp = faces[:-1], faces[1:]
+    area = pp ** 2 - pm ** 2
+    mass = np.zeros(len(r))
+    P = np.zeros(len(r))
+    for (r0, r1, Mk, Pk) in regions:
+        lo, hi = np.maximum(pm, r0), np.minimum(pp, r1)
+        frac = np.where(hi > lo, (hi ** 2 - lo ** 2), 0.0) / area
+        mass += frac * Mk
+        P += frac * Pk
+    inside = np.clip((np.minimum(pp, a_nm) ** 2 - np.minimum(pm, a_nm) ** 2) / area, 0.0, 1.0)
+    dc = np.empty(len(r), dtype=complex)
+    dc[:-1] = r[1:] - r[:-1]
+    dc[-1] = wdt[-1]
+    A_d = rp / dc + np.concatenate(([0.0], rm[1:] / dc[:-1])) + l * l * wdt / r + vol * (2 * np.pi) ** 2 * P
+    A_o = -rp[:-1] / dc[:-1]
+    Bm = 1 / np.sqrt(vol * mass)
+    C = np.diag(A_d * Bm ** 2) + np.diag(A_o * Bm[:-1] * Bm[1:], 1) + np.diag(A_o * Bm[:-1] * Bm[1:], -1)
+    return C, Bm, 0.5 * (pm + pp), mass, inside, 0.5 * area
+
+
+def _leaky_modes(a_nm, Lt_nm, rings, lc, lcl, Nc, Ncl, max_modes=12, l_max=12, coarse=1.0, ls=None):
+    """Leaky LP modes of an anti-guided aperture (the core resonates at a SHORTER wavelength than the cladding, so
+    no mode is bound: radiation leaves through the cladding at the lateral wave number q). Same finite-volume
+    effective-frequency equation as the bound modes, closed by a perfectly matched layer, so the eigenvalue
+    mu = (2 pi / lambda)^2 is complex: Re -> wavelength, Im -> lateral leakage (Hadley, Opt. Lett. 20, 1483 (1995)).
+    A leaky mode is told from the discretized radiation (PML) continuum by keeping most of its power in the core.
+    Returns [(l, m, lambda_complex, r_nm, Phi, mass, inside, vol, f_core)] longest wavelength first, Phi only on
+    the physical region (before the PML). coarse > 1 and ls (only these l) give a quick solve for the curves."""
+    faces, fz, Rp, q = _leaky_grid(a_nm, Lt_nm, lc, lcl, Ncl, coarse=coarse)
+    regions = [(0.0, a_nm, Nc, Nc / lc ** 2)]
+    r_in = a_nm
+    for (r_out, Nk, lk) in rings:
+        regions.append((r_in, r_out, Nk, Nk / lk ** 2))
+        r_in = r_out
+    regions.append((r_in, np.inf, Ncl, Ncl / lcl ** 2))
+    mu_core = (2 * np.pi / lc) ** 2
+    found, empty = [], 0
+    for l in range(0, l_max + 1):
+        if ls is not None and l not in ls:
+            if l > max(ls):
+                break
+            continue
+        C, Bm, r, mass, inside, vol = _fv_operator_c(faces, fz, regions, a_nm, l)
+        mu, Y = np.linalg.eig(C)
+        phys = r < Rp
+        Phi = Bm[:, None] * Y
+        w = np.abs(Phi[phys]) ** 2 * vol[phys, None]
+        fcore = (w * inside[phys, None]).sum(axis=0) / w.sum(axis=0)
+        # leaky modes sit just on the short-wavelength side of the core resonance (lateral confinement raises their
+        # frequency); the far-off eigenvalues are grid and PML modes
+        sel = np.where((fcore > LEAKY_MIN_CORE) & (mu.real > mu_core * (1 - 1e-9)) & (mu.real < mu_core * LEAKY_SPAN))[0]
+        if not len(sel):
+            empty += 1
+            if empty >= 2:
+                break
+            continue
+        empty = 0
+        sel = sel[np.argsort(mu[sel].real)]
+        for m, i in enumerate(sel, 1):
+            lam_c = 2 * np.pi / np.sqrt(mu[i])
+            ph = Phi[phys, i]
+            k = int(np.argmax(np.abs(ph)))
+            ph = ph * (abs(ph[k]) / ph[k])                     # real and positive at its peak
+            found.append((l, m, complex(lam_c), r[phys], ph, mass[phys], inside[phys], vol[phys], float(fcore[i])))
+        if len(found) >= max_modes and min(f[2].real for f in found if f[0] == l) < sorted((f[2].real for f in found), reverse=True)[max_modes - 1]:
+            break
+    found.sort(key=lambda t: -t[2].real)
+    return found[:max_modes]
+
+
 # ---------------------------------------------------------------------------------------- 1D region solves
 def _weights(model: laser.Model, lam):
     """|E|^2-weighted <n^2>, <n n_g> and <n> over the stack layers at real wavelength lam (cold cavity).
@@ -986,12 +1085,17 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
                 break
             z += f.thickness_nm
         deep_strong = z_act is not None and dep_um * 1e3 > z_act and mr["d_eps"] < -0.5
-    if guide != "guiding" and not mesa:
-        res["note"] = ("No bound lateral modes: the aperture is anti-guiding (the core resonates at a shorter "
-                       "wavelength than the cladding)." if guide == "anti-guiding" else
-                       "The core and cladding resonate at the same wavelength: no lateral index step.")
+    leaky = guide == "anti-guiding" and not mesa
+    if guide == "none" and not mesa:
+        res["note"] = "The core and cladding resonate at the same wavelength: no lateral index step."
         return res
-    if guide != "guiding":
+    if leaky:
+        res["note"] = ("The aperture is anti-guiding (the core resonates at a shorter wavelength than the cladding), "
+                       "so no mode is bound: the modes shown are leaky. Their central lobe sits in the aperture and "
+                       "they lose power sideways into the cladding (lateral leakage). Stage A's leakage is the "
+                       "effective-index estimate, which overstates it (Hashemi et al. 2014); the full solver gives "
+                       "the lateral loss without that approximation.")
+    elif guide != "guiding":
         res["note"] = ("The aperture alone is " + ("anti-guiding" if guide == "anti-guiding" else "not guiding")
                        + ": the modes shown are confined by the mesa sidewall.")
 
@@ -1016,7 +1120,38 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
                         "lambda": [g["lam"] for g in rings], "N": [g["N"] for g in rings],
                         "dn_eff": [float(n_core - np.sqrt(max(n_core ** 2 + g["N"] * (1 - lc ** 2 / g["lam"] ** 2), 0.0)))
                                    for g in rings]}
-    if tapered or mesa:
+    if leaky:
+        r_max = D / 2 + Lt_um + 3.0
+        rg = [(g["r1_nm"], g["N"], g["lam"]) for g in rings]
+        lm = _leaky_modes(a_nm, Lt_um * 1e3, rg, lc, lcl, Nc, Ncl, max_modes=max_modes)
+        edges = np.array([g["r1_nm"] for g in rings])
+        wim_reg = np.array([-float(np.imag(1 / lc0))] + [g["wim"] for g in rings] + [wim_cl])
+        rate_reg = np.array([rc] + [1 / g["tau_ps"] for g in rings] + [rcl])
+        ng = res.get("ng_core") or 3.5
+        for (l, m, lam_c, r, phi, N, inside, vol, fcore) in lm:
+            reg = 1 + np.searchsorted(edges, np.maximum(r, a_nm + 1e-9), side="right")
+            w2 = np.abs(phi) ** 2 * vol
+            win = w2 * inside * Nc
+            wout = w2 * np.maximum(N - inside * Nc, 0.0)
+            gw = float(win.sum() / (win.sum() + wout.sum()))
+            wim_out = float((wout * wim_reg[reg]).sum() / wout.sum()) if wout.sum() > 0 else wim_cl
+            rate = float((win.sum() * rate_reg[0] + (wout * rate_reg[reg]).sum()) / (win.sum() + wout.sum()))
+            # lateral leakage: Im of the lateral eigenvalue (with the dispersive N = <n n_g> the effective-frequency
+            # eigenvalue is already the true complex frequency; with Hadley's <n^2> it is a phase-velocity one)
+            t_l = _tau_ps(lam_c)
+            leak = (1 / t_l if np.isfinite(t_l) and t_l > 0 else 0.0) * (1.0 if disp != "hadley" else wc["n2"] / wc["nng"])
+            rr = np.linspace(0, r_max, 241)
+            I = np.interp(rr * 1e3, r, np.abs(phi) ** 2, right=0.0)
+            I = I / I.max()
+            mode = {"l": l, "m": m, "name": f"LP{l}{m}", "lambda": float(lam_c.real), "u": None, "w": None, "b": None,
+                    "gamma_lat": float(fcore), "degeneracy": 2 if l == 0 else 4, "r_um": rr, "I": I,
+                    "_phi": (r * 1e-3, phi), "gamma_w": gw, "leaky": True,
+                    "alpha_leak": float(leak * ng / C_NM_PS * 1e7), "_leak_rate": leak,
+                    "tau_ps": float(1 / rate) if rate > 0 else float("inf")}
+            if th is not None:
+                mode["gth"] = _mode_threshold(mc, th, gw, wim_out)
+            res["modes"].append(mode)
+    elif tapered or mesa:
         r_max = max(D, D / 2 + Lt_um + 3.0)
         rg = [(g["r1_nm"], g["N"], g["lam"]) for g in rings]
         if mesa:
@@ -1071,7 +1206,13 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
             if th is not None:
                 mode["gth"] = _mode_threshold(mc, th, gw, wim_cl)
             res["modes"].append(mode)
-    if not res["modes"]:
+    if not res["modes"] and leaky:
+        # a leaky LP01 needs room for its central lobe: k0 a sqrt(|n_core^2 - n_clad^2|) of about 5 or more
+        d_need = 2 * 5.0 / (k0 * np.sqrt(abs(d_n2))) * 1e-3
+        res["note"] += (f" At this diameter not even a leaky mode is held: the light spreads out of the aperture. "
+                        f"A leaky LP<sub>01</sub> needs D of about {d_need:.3g} µm or more with this "
+                        "Δn<sub>eff</sub>, or a stronger index step.")
+    elif not res["modes"]:
         # LP01 has no cutoff, but for small V its decay constant w ~ 1.12 exp(-2/V^2) underflows: the mode is
         # spread over a region far larger than the aperture, i.e. no useful lateral confinement
         d_need = 2 * 1.0 / (k0 * np.sqrt(d_n2)) * 1e-3 * 2.0      # D at V = 2 (LP01 well confined)
@@ -1116,6 +1257,13 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
                         (Rm_nm, mr) if mesa else None, int(ap.get("full_modes") or 4), alpha_w, mc, warns)
         except Exception as e:                                            # Stage A results still stand
             warns.append(f"Full (edge-loss) solver failed: {e}")
+    for md in res["modes"]:
+        rate = md.pop("_leak_rate", 0.0)
+        t0 = md.get("tau_ps")
+        if rate and t0 and np.isfinite(t0) and t0 > 0:
+            if md.get("gth") is not None and np.isfinite(md["gth"]):
+                md["gth"] = float(md["gth"] * (1 + rate * t0))             # threshold scales with the total loss rate
+            md["tau_ps"] = float(1 / (1 / t0 + rate))
     rough = roughness_of(s) if mesa else None
     if rough:
         sg, lcr = rough
@@ -1137,6 +1285,9 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
     for md in res["modes"]:
         md.pop("_phi", None)
         md.pop("_lat_wall", None)
+    if diameters and leaky and len(diameters) > 24:
+        # leaky solves are dense complex eigenproblems: 24 diameters draw the smooth curves well enough
+        diameters = [diameters[int(round(i))] for i in np.linspace(0, len(diameters) - 1, 24)]
     if diameters:
         names = list(curve_names or []) or [m["name"] for m in res["modes"][:8]] or ["LP01"]
         curves = {n: [] for n in names}
@@ -1149,6 +1300,12 @@ def analyze(s: Structure, max_modes=12, with_threshold=True, diameters=None, cur
                 got = {f"LP{l}{m}": lm for (l, m, lm, *_) in _mesa_modes(ak, Lt_um * 1e3, rk, lc, lcl, Nc, Ncl, Rm_nm,
                                                                        mr["d_eps"], len(names) + 4, vectors=False,
                                                                        coarse=3.0)}
+            elif leaky:
+                ak = float(Dk) * 1e3 / 2
+                rk = [(g["r1_nm"] - a_nm + ak, g["N"], g["lam"]) for g in rings]
+                need = {int(n[2:-1]) for n in names if n[:2] == "LP" and n[2:].isdigit()}
+                got = {f"LP{l}{m}": lm.real for (l, m, lm, *_) in _leaky_modes(ak, Lt_um * 1e3, rk, lc, lcl, Nc, Ncl,
+                                                                              200, coarse=3.0, ls=need)}
             elif tapered:                  # the taper keeps its length; its rings move out with the aperture edge
                 ak = float(Dk) * 1e3 / 2
                 rk = [(g["r1_nm"] - a_nm + ak, g["N"], g["lam"]) for g in rings]
@@ -1221,16 +1378,28 @@ def _full_solve(s, res, core_s, clad_s, a_nm, rings, Lt_um, mesa, n_full, alpha_
         if cav is None:
             break
         g0 = md.get("gth") if md.get("gth") and np.isfinite(md["gth"]) else None
+        seeds = [g0]
+        if g0 is not None and md.get("_leak_rate") and md.get("tau_ps"):
+            # a leaky mode: start from Stage A's leakage estimate (an overestimate), then from no leakage at all
+            gl = g0 * (1 + md["_leak_rate"] * md["tau_ps"])
+            seeds = [gl, float(np.sqrt(gl * g0)), g0]
         if g0 is None:                         # Stage A found no reachable threshold: nothing to start from
             warns.append(f"Full solver: {md['name']} skipped, because Stage A finds no reachable threshold for it "
                          "to start from (too little of the mode overlaps the gain inside the aperture).")
             continue
-        try:
-            lam_f, g_f, it = eme.solve_mode(cav, md["lambda"], g0, tgt)
-        except ValueError as e:
-            warns.append(f"Full solver: {md['name']} {e}.")
+        mw = 0.5 if md.get("leaky") else 0.05
+        err = None
+        for gs in seeds:
+            try:
+                lam_f, g_f, it = eme.solve_mode(cav, md["lambda"], gs, tgt, mu_weight=mw)
+                err = None
+                break
+            except ValueError as e:
+                err = e
+        if err is not None:
+            warns.append(f"Full solver: {md['name']} {err}.")
             continue
-        tau = eme.cold_lifetime(cav, lam_f, tgt)
+        tau = eme.cold_lifetime(cav, lam_f, tgt, mu_weight=mw)
         md["lambda_full"], md["gth_full"], md["tau_full_ps"] = lam_f, g_f, tau
         if tau and md.get("tau_ps") and np.isfinite(md["tau_ps"]):
             ng = res.get("ng_core") or 3.5

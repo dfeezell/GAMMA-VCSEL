@@ -214,11 +214,14 @@ class Cavity:
         return mu, W, V
 
 
-def _pick(mu, W, target):
+def _pick(mu, W, target, mu_weight=0.05):
+    """The round-trip eigenvalue of the wanted mode: best overlap with the target, slightly favoring an eigenvalue
+    near 1. A leaky mode's Stage A profile is only a rough guide (gain guiding reshapes it), so for those the
+    nearness to 1 is weighted more (mu_weight)."""
     if target is None:
         return int(np.argmin(np.abs(mu - 1)))
     ov = np.abs(target.conj() @ W) / (np.linalg.norm(W, axis=0) * np.linalg.norm(target) + 1e-300)
-    score = ov - 0.05 * np.abs(mu - 1)
+    score = ov - mu_weight * np.abs(mu - 1)
     return int(np.argmax(score))
 
 
@@ -226,7 +229,7 @@ def _target_in(V, target):
     return target if (V is None or target is None) else np.linalg.solve(V, target)
 
 
-def cold_lifetime(cav: Cavity, lam0, target=None, max_iter=30):
+def cold_lifetime(cav: Cavity, lam0, target=None, max_iter=30, mu_weight=0.05):
     """Cold-cavity photon lifetime (ps) of the mode, gain 0: at the wavelength where its round-trip phase is 0 mod
     2 pi, the field amplitude returns as |mu| after a round trip of duration T = |d phase / d omega|, so the energy
     decays at 1/tau = -2 ln|mu| / T."""
@@ -236,7 +239,7 @@ def cold_lifetime(cav: Cavity, lam0, target=None, max_iter=30):
         mu, W, V = cav.round_trip(lam, 0.0)
         if vec is None:
             vec = _target_in(V, target)
-        i = _pick(mu, W, vec)
+        i = _pick(mu, W, vec, mu_weight)
         return mu[i], W[:, i]
     m, vec = ph(lam, None)
     for _ in range(max_iter):
@@ -255,7 +258,7 @@ def cold_lifetime(cav: Cavity, lam0, target=None, max_iter=30):
     return float(T / (-2 * np.log(a))) if a < 1 else float("inf")
 
 
-def solve_mode(cav: Cavity, lam0, g0, target=None, tol=1e-9, max_iter=30):
+def solve_mode(cav: Cavity, lam0, g0, target=None, tol=1e-9, max_iter=30, mu_weight=0.05):
     """Newton in (lambda, g) for round-trip eigenvalue 1 of the mode that overlaps `target` (basis coefficients
     at the reference slice). Returns (lambda, g, iterations)."""
     lam, g = float(lam0), float(g0)
@@ -264,7 +267,7 @@ def solve_mode(cav: Cavity, lam0, g0, target=None, tol=1e-9, max_iter=30):
         mu, W, V = cav.round_trip(lam, g)
         if first:
             vec = _target_in(V, target)
-        i = _pick(mu, W, vec)
+        i = _pick(mu, W, vec, mu_weight)
         return mu[i] - 1.0, W[:, i]
     f, vec = F(lam, g, None, True)
     for it in range(max_iter):

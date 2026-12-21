@@ -210,7 +210,15 @@ def test_no_index_step_and_antiguide_flags():
     s = _separable(-2 * 3.3 * 0.003, True)       # cladding index higher -> anti-guide
     s.aperture = {"diameter_um": 6.0}
     r = aperture.analyze(s, with_threshold=False)
-    assert r["guiding"] == "anti-guiding" and r["dlambda"] < 0 and r["modes"] == []
+    assert r["guiding"] == "anti-guiding" and r["dlambda"] < 0
+    assert r["modes"] == [] and "not even a leaky mode" in r["note"]      # too small to hold the light
+    s.aperture = {"diameter_um": 20.0}
+    r = aperture.analyze(s, with_threshold=False)
+    # no bound mode: the modes are leaky, LP01 first, with part of their power outside the aperture
+    ms = r["modes"]
+    assert ms and all(m["leaky"] for m in ms) and ms[0]["name"] == "LP01"
+    assert 0.5 < ms[0]["gamma_lat"] < 1 and ms[0]["alpha_leak"] > 0
+    assert ms[1]["alpha_leak"] > ms[0]["alpha_leak"]          # higher-order modes leak faster
 
 
 def test_design_round_trip_keeps_aperture():
@@ -888,3 +896,54 @@ def test_sidewall_roughness_correlation_factor_limits():
     # a closer wall scatters more
     assert aperture.analyze(_hs_mesa(5.0, 50.0, 5.0))["modes"][0]["alpha_rough"] > \
         2 * aperture.analyze(_hs_mesa(5.0, 50.0, 6.0))["modes"][0]["alpha_rough"]
+
+
+# ------------------------------------------------------------------------------- anti-guided (leaky) apertures
+def _hashemi(delta, kind="SiO2", D=4.0, full=False):
+    """Hashemi et al., Opt. Express 22, 411 (2014), Table 1, type A: a dielectric aperture of thickness delta only
+    outside the opening, ITO and the top DBR deposited over it, so the core is a depression: anti-guiding."""
+    def F(name, n, t, alpha=0.0, typ="undoped"):
+        return Layer(name=name, index_mode="fixed", n_real=n, thickness=t, thickness_unit="nm", absorption=alpha,
+                     absorption_mode="manual", layer_type=typ)
+    ap = F(f"{kind} aperture", {"SiO2": 1.47, "SiNx": 2.06, "AlN": 2.18}[kind], delta)
+    ap.aperture = {"kind": "dielectric"}
+    act = [F("barrier", 2.68, 6.0)]
+    for _ in range(3):
+        act += [F("QW", 3.0, 5.0, typ="active"), F("barrier", 2.68, 6.0)]
+    st = [Group("top DBR", 7, [F("TiO2", 2.62, 40.1), F("SiO2", 1.47, 71.4)]),
+          F("TiO2", 2.62, 25.0), F("ITO", 2.10, 30.0, 1000.0), ap,
+          F("GaN contact", 2.49, 140.0, 10.0), F("AlGaN EBL", 2.42, 20.0), F("GaN", 2.49, 13.0)] + act + \
+         [F("GaN", 2.49, 946.6, 10.0),
+          Group("bottom DBR", 42, [F("GaN", 2.49, 42.17, 10.0), F("AlInN", 2.3, 45.65, 10.0)])]
+    s = Structure(design_wavelength=420.0, top=Layer(name="air", material="Air", thickness=0),
+                  substrate=Layer(name="GaN", index_mode="fixed", n_real=2.49, thickness=0), stack=st)
+    s.aperture = {"enabled": True, "diameter_um": D, "full_solver": full, "full_modes": 1}
+    return s
+
+
+@pytest.mark.parametrize("kind,delta,dn_paper", [("SiO2", 30, -0.022), ("SiNx", 50, -0.041), ("AlN", 20, -0.019)])
+def test_hashemi_antiguide_index_step(kind, delta, dn_paper):
+    """Δn_eff of the anti-guided GaN cavities of Hashemi et al. (2014) Fig. 3 (read off the figure, ±0.002)."""
+    r = aperture.analyze(_hashemi(delta, kind), with_threshold=False)
+    assert r["guiding"] == "anti-guiding"
+    assert r["dn_eff"] == pytest.approx(dn_paper, abs=0.002)
+
+
+def test_hashemi_leaky_threshold_full_solver():
+    """SiO2 30 nm, D = 4 µm: Hashemi's 3D threshold gain is ~4540 cm^-1 (Fig. 3). The full solver lands ~1.35x
+    above it (as on all nine of their structures, 1.23-1.42x); Stage A's effective-index leakage is ~2x."""
+    r = aperture.analyze(_hashemi(30, full=True))
+    m = r["modes"][0]
+    assert m["leaky"] and m["name"] == "LP01"
+    assert 1.15 < m["gth_full"] / 4540 < 1.5
+    assert m["gth"] > m["gth_full"]                        # the effective-index estimate overstates the leakage
+    assert m["alpha_edge"] > 0
+
+
+def test_leaky_curves_match_the_table():
+    """The quick (coarse) leaky solves behind the mode-versus-diameter curves agree with the full table solve."""
+    r = aperture.analyze(_hashemi(30), with_threshold=False, diameters=[3.0, 4.0, 6.0])
+    lam = {m["name"]: m["lambda"] for m in r["modes"]}
+    v = r["vs_diameter"]
+    assert v["lambda"]["LP01"][1] == pytest.approx(lam["LP01"], abs=0.01)
+    assert v["lambda"]["LP11"][1] == pytest.approx(lam["LP11"], abs=0.02)
