@@ -438,6 +438,20 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
     // custom: "replaced by" works at once with the material the menu shows (Air)
     await setK("kind", "custom"); await setK("clad", "replace");
     ok(!(await p.evaluate(() => AP.err)) && (await p.evaluate(() => AP.res && AP.res.dn_eff)) != null, "aperture", "custom 'replaced by' without picking a material gives an error");
+    {
+      // anti-guided aperture (a higher index outside): leaky modes with a lateral-leakage column, curves still drawn
+      // every aperture layer: custom, cladding replaced by n = 3.6 (above the AlGaAs it replaces)
+      const setAll = async (k, v) => { for (let i = 0; i < (await p.locator(`#ap-layers [data-k="${k}"]`).count()); i++) { await p.evaluate(([k, v, i]) => { const el = document.querySelectorAll(`#ap-layers [data-k="${k}"]`)[i]; el.value = v; el.dispatchEvent(new Event("change")); }, [k, v, i]); await idle(p, 400); } };
+      await setAll("kind", "custom"); await setAll("clad", "replace"); await setAll("clad_material.material", "__fixed"); await setAll("clad_material.n_real", "3.6");
+      const d0 = await p.inputValue("#ap-d"); await p.fill("#ap-d", "20"); await p.press("#ap-d", "Enter"); await idle(p, 1500);
+      const a = await p.evaluate(() => ({ e: AP.err, g: AP.res && AP.res.guiding, n: AP.res && AP.res.modes.length, lk: AP.res && AP.res.modes.every((m) => m.leaky && m.alpha_leak > 0),
+        th: [...document.querySelectorAll("#ap-out th")].some((x) => /Lateral leakage/.test(x.textContent)), note: /leaky/.test(document.getElementById("ap-out").textContent),
+        old: /comes in Stage B/.test(document.getElementById("ap-out").textContent), vd: !!(AP.res && AP.res.vs_diameter && AP.res.vs_diameter.lambda.LP01.some((y) => y != null)) }));
+      ok(!a.e && a.g === "anti-guiding" && a.n >= 1 && a.lk && a.th && a.note && !a.old && a.vd, "aperture", `anti-guided leaky modes: ${JSON.stringify(a)}`);
+      await checkArea(p, "aperture (anti-guided, leaky)", "#tab-aperture", "ap_leaky");
+      await p.fill("#ap-d", d0); await p.press("#ap-d", "Enter"); await idle(p, 800);
+      await setAll("kind", "oxide");
+    }
     await setK("kind", "oxide");
     await p.selectOption("#ap-disp", "hadley"); await idle(p, 400);
     r = await p.evaluate(() => AP.res);
