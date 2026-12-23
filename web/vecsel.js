@@ -83,8 +83,16 @@ function vxChanged(rerun = true) {
   if (rerun) vxAuto();
 }
 function vxInfo() {
-  VX.info = null; const c = vxChip(); if (!c) return;
-  try { VX.info = call("node_info", JSON.stringify(stripIds(c))); } catch (e) { VX.err = e.message; }
+  VX.info = null; const c = vxChip();
+  if (c) { try { VX.info = call("node_info", JSON.stringify(stripIds(c))); } catch (e) { VX.err = e.message; } }
+  vxFoot();
+}
+// footer of the chip panel (as the VCSEL stack's): layers, thickness, and the last solve
+function vxFoot() {
+  const el = vxEl("vx-foot"); if (!el) return;
+  const ni = VX.info, th = VX.res && VX.res.threshold;
+  el.innerHTML = vxV() && ni ? `<span><b>${ni.n_layers}</b> layers</span><span>total <b>${fmt(ni.total_nm / 1000, 4)}</b> µm</span>
+    ${th && Number.isFinite(th.lasing_nm) ? `<span>λ<sub>las</sub> <b>${fmt(th.lasing_nm, 5)}</b> nm</span><span>g<sub>th</sub> <b>${fmt(th.g_eff_th_cm, 4)}</b> cm⁻¹</span>` : ""}` : "";
 }
 // called by app.js after every design change (load, undo, main-stack edits): re-solve only if this tab's data changed
 function vxDesignChanged() {
@@ -208,7 +216,10 @@ function vxFromDesign() {
   const v = vxV();
   vxEl("vx-body").style.display = v ? "" : "none";
   vxEl("vx-clear").style.display = v ? "" : "none";
-  if (!v) { vxEl("vx-out").innerHTML = ""; return; }
+  vxEl("vx-side-empty").style.display = v ? "none" : "";
+  document.body.classList.toggle("vx-none", !v);
+  vxEl("vx-chip-name").innerHTML = v ? subHTML(v.chip.name || "VECSEL chip") : "VECSEL chip";
+  if (!v) { vxEl("vx-out").innerHTML = ""; vxEl("vx-stack").innerHTML = ""; vxFoot(); return; }
   tagIds(v.chip.stack);
   v.cavity = v.cavity || {}; v.cavity.m1 = v.cavity.m1 || {}; v.cavity.m2 = v.cavity.m2 || {}; v.pump = v.pump || {};
   if (!vxGetAt(VX.sel)) VX.sel = v.chip.stack.length ? ["stack", 0] : ["top"];
@@ -278,6 +289,7 @@ function vxRun() {
 const VX_PLOTS = ["plot-vx-refl", "plot-vx-gth", "plot-vx-field", "plot-vx-beam", "plot-vx-gdd"];
 function vxRender() {
   const out = vxEl("vx-out"); if (!out) return;
+  vxFoot();
   const hide = () => VX_PLOTS.forEach((id) => { const e = vxEl(id); e.parentElement.style.display = "none"; Plotly.purge(e); });
   vxCavitySVG();
   if (!vxV()) { out.innerHTML = '<p class="note">No VECSEL in this design yet. Start from the template above, or use the main stack’s layers as the chip. The VECSEL is saved in the same design file and changes none of the VCSEL results.</p>'; hide(); return; }
@@ -454,6 +466,8 @@ function initVecselTab() {
     DG.drag = { kind: "tpl", tpl: chip.dataset.tpl, root: host }; e.dataTransfer.effectAllowed = "copy"; e.dataTransfer.setData("text/plain", chip.dataset.tpl);
   });
   VX_PLOTS.forEach((id) => addPlotBar(vxEl(id)));
+  vxEl("vx-wide").addEventListener("click", () => { $("#btn-wide").click(); vxEl("vx-wide").classList.toggle("on", document.body.classList.contains("wide-stack")); setTimeout(vxRenderBuilder, 50); });
+  window.addEventListener("resize", debounce(() => { if (vxActive()) vxRenderBuilder(); }, 150));
   document.querySelector('#tabs button[data-tab="vecsel"]').addEventListener("click", () => {
     if (vxV() && !VX.res && !VX.err) withBusy(vxRun, "Solving the VECSEL…"); else vxRender();
     setTimeout(() => { vxRenderBuilder(); }, 0);           // the builder fits its panel once the tab is visible

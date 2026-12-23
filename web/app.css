@@ -290,6 +290,8 @@ table.res-table td.cx { font-size: 11.5px; }
   .layout { grid-template-columns: 1fr; grid-template-rows: auto auto; flex: none; }
   .left { min-height: 0; }
   body .stack-panel, body.view-diagram .stack-panel { height: 78vh; min-height: 380px; flex: none; }
+  body.vx-mode #vx-side { height: 78vh; min-height: 380px; flex: none; }
+  body.vx-mode #vx-side-props { flex: none; }
   .right { height: 92vh; min-height: 480px; }
 }
 
@@ -424,12 +426,21 @@ body.is-busy, body.is-busy * { cursor: progress !important; }
 #ap-full-status .spin { display: inline-block; vertical-align: middle; width: 12px; height: 12px; border: 2px solid #c5d4ea; border-top-color: #1f5fae; border-radius: 50%; animation: busyspin .8s linear infinite; }
 
 /* VECSEL tab */
-.vx-main { display: flex; gap: 14px; flex-wrap: wrap; padding: 8px 12px; align-items: flex-start; }
-.vx-left { flex: 0 1 440px; min-width: 320px; display: flex; flex-direction: column; gap: 6px; }
-.vx-right { flex: 1 1 440px; min-width: 0; }
-.vx-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
-.vx-stack { height: 440px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
-.vx-props { border: 1px solid var(--line-2); border-radius: 6px; padding: 6px 8px; }
+.vx-main { padding: 8px 12px; }
+.vx-right { min-width: 0; }
+/* VECSEL tab: the left column edits the chip instead of the VCSEL stack; VCSEL-only toolbar controls hide */
+.vx-side { display: none; }
+body.vx-mode .stack-panel, body.vx-mode .props-panel, body.vx-mode.props-float .props-panel { display: none !important; }
+body.vx-mode .vx-side { display: flex; }
+body.vx-mode #vx-side { flex: 3; }
+body.vx-mode #vx-side-props { flex: 1.4; min-height: 160px; }
+body.vx-mode .vx-only-vcsel { display: none !important; }
+body.vx-mode.vx-none #vx-side-props { display: none; }
+#vx-side .panel-head h2 { flex: 1 1 120px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#vx-wide.on { background: var(--accent-soft); color: var(--accent); }
+.vx-stack { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.vx-stack:empty { display: none; }
+#vx-side-props .vx-props { overflow: auto; padding: 6px 10px; min-height: 0; }
 .vx-props .form { margin-top: 6px; }
 .vx-tools { display: flex; gap: 4px; flex-wrap: wrap; }
 #vx-out table.t { margin-bottom: 8px; }
