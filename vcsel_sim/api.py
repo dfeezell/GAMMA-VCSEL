@@ -345,6 +345,27 @@ def aperture_analysis(design_json, options_json="{}"):
         return fail(e)
 
 
+def vecsel_analysis(design_json, options_json="{}"):
+    """VECSEL tab: chip spectra, cavity optics and threshold of the external-cavity design (vecsel.py)."""
+    try:
+        from . import vecsel
+        return ok(vecsel.analyze(json.loads(design_json), json.loads(options_json or "{}")))
+    except Exception as e:
+        return fail(e)
+
+
+def vecsel_field(design_json, wavelength=None, gain_cm=0.0):
+    """|E|^2 and index across the VECSEL chip's gain block for light incident from the cavity side."""
+    try:
+        from . import vecsel
+        v = json.loads(design_json).get("vecsel") or {}
+        st = vecsel.chip_structure(v)
+        lam = float(wavelength) if wavelength not in (None, "") else st.design_wavelength
+        return ok(vecsel.chip_field(st, lam, float(gain_cm or 0.0)))
+    except Exception as e:
+        return fail(e)
+
+
 def export_vrt(design_json, threshold_gain=0.0):
     """Design -> older-format Vertical .vrt, returned base64-encoded."""
     try:

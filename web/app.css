@@ -422,3 +422,14 @@ body.is-busy, body.is-busy * { cursor: progress !important; }
 .ap-modes td.n { white-space: nowrap; }
 .ap-sub { margin: 10px 2px 2px; font-size: 13px; }
 #ap-full-status .spin { display: inline-block; vertical-align: middle; width: 12px; height: 12px; border: 2px solid #c5d4ea; border-top-color: #1f5fae; border-radius: 50%; animation: busyspin .8s linear infinite; }
+
+/* VECSEL tab */
+.vx-main { display: flex; gap: 14px; flex-wrap: wrap; padding: 8px 12px; align-items: flex-start; }
+.vx-left { flex: 0 1 440px; min-width: 320px; display: flex; flex-direction: column; gap: 6px; }
+.vx-right { flex: 1 1 440px; min-width: 0; }
+.vx-head { display: flex; gap: 8px; align-items: baseline; flex-wrap: wrap; }
+.vx-stack { height: 440px; display: flex; flex-direction: column; border: 1px solid var(--line); border-radius: 6px; background: #fff; }
+.vx-props { border: 1px solid var(--line-2); border-radius: 6px; padding: 6px 8px; }
+.vx-props .form { margin-top: 6px; }
+.vx-tools { display: flex; gap: 4px; flex-wrap: wrap; }
+#vx-out table.t { margin-bottom: 8px; }

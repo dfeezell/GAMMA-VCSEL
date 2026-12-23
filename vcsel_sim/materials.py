@@ -394,6 +394,21 @@ def si3n4(lam, x=0.0, y=0.0):
     return np.real(sellmeier_ri1(_um(lam), [0, 3.0249, 0.1353406, 40314, 1239.842])) + 0j
 
 
+def diamond(lam, x=0.0, y=0.0):
+    """Diamond (CVD heat spreader), Sellmeier fit of F. Peter, Z. Phys. 15, 358 (1923):
+    n^2 = 1 + 0.3306 l^2/(l^2 - 0.175^2) + 4.3356 l^2/(l^2 - 0.106^2), l in um."""
+    l2 = _um(lam) ** 2
+    return np.sqrt(1 + 0.3306 * l2 / (l2 - 0.175 ** 2) + 4.3356 * l2 / (l2 - 0.106 ** 2)) + 0j
+
+
+def sic_4h(lam, x=0.0, y=0.0):
+    """4H-SiC ordinary index, S. Wang et al., Laser Photonics Rev. 7, 831 (2013) (as tabulated by refractiveindex.info):
+    n^2 = 1 + 0.20075 l^2/(l^2 + 12.07224) + 5.54861 l^2/(l^2 - 0.02641) + 35.65066 l^2/(l^2 - 1268.24708)."""
+    l2 = _um(lam) ** 2
+    return np.sqrt(1 + 0.20075 * l2 / (l2 + 12.07224) + 5.54861 * l2 / (l2 - 0.02641)
+                   + 35.65066 * l2 / (l2 - 1268.24708)) + 0j
+
+
 def al2o3_sapphire(lam, x=0.0, y=0.0):
     """I. H. Malitson & M. J. Dodge, J. Opt. Soc. Am. 62, 1405 (1972), sapphire ordinary ray."""
     return np.real(sellmeier_ri1(_um(lam), [0, 1.4313493, 0.0726631, 0.65054713, 0.1193242, 5.3414021, 18.028251])) + 0j
@@ -563,6 +578,15 @@ register("Sapphire_c", al2o3_sapphire, "Sapphire (c-plane substrate)", "Nitrides
          notes="c-plane Al2O3 substrate for GaN. At normal incidence light travels along the c axis, so every "
                "polarization sees the ordinary index. Same data as Al2O3 sapphire under Dielectrics.",
          valid_nm=(200, 5500), bandgap=lambda x=0, y=0: 8.8)
+register("Diamond", diamond, "Diamond (heat spreader)", "Heat spreaders",
+         reference="F. Peter, Z. Phys. 15, 358 (1923), Sellmeier fit.",
+         notes="CVD diamond heat spreader for VECSEL chips, transparent from the UV to the far IR. Hundreds of um "
+               "thick: the VECSEL tab treats layers thicker than 20 um incoherently.",
+         valid_nm=(230, 5000), default_type="other")
+register("SiC_4H", sic_4h, "4H-SiC (heat spreader)", "Heat spreaders",
+         reference="S. Wang et al., Laser Photonics Rev. 7, 831 (2013), ordinary ray.",
+         notes="4H-SiC heat spreader for VECSEL and MECSEL chips. At normal incidence on a c-plane wafer light sees "
+               "the ordinary index.", valid_nm=(400, 2400), default_type="other")
 register("SiO2", sio2, "SiO2", "Dielectrics", reference="I. H. Malitson, J. Opt. Soc. Am. 55, 1205 (1965).",
          notes="Fused silica bulk. Deposited films may differ by ~0.01-0.02.", default_type="dielectric")
 register("Si3N4", si3n4, "Si3N4", "Dielectrics", reference="K. Luke et al., Opt. Lett. 40, 4823 (2015).",

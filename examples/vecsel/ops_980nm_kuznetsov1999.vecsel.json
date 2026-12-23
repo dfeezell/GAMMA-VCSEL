@@ -1,0 +1,161 @@
+{
+ "format": "vcsel-sim-vecsel",
+ "version": 1,
+ "vecsel": {
+  "chip": {
+   "name": "Kuznetsov 1999 OPS chip",
+   "design_wavelength": 980.0,
+   "stack": [
+    {
+     "kind": "layer",
+     "name": "AR coating",
+     "material": "Generic",
+     "x": 0,
+     "y": 0.0,
+     "thickness": 0.25,
+     "thickness_unit": "waves",
+     "layer_type": "dielectric",
+     "index_mode": "fixed",
+     "n_real": 1.86
+    },
+    {
+     "kind": "layer",
+     "name": "Window Al0.3Ga0.7As",
+     "material": "AlGaAs",
+     "x": 0.3,
+     "y": 0.0,
+     "thickness": 1.5,
+     "thickness_unit": "waves",
+     "layer_type": "undoped"
+    },
+    {
+     "kind": "layer",
+     "name": "Pump absorber Al0.08Ga0.92As",
+     "material": "AlGaAs",
+     "x": 0.08,
+     "y": 0.0,
+     "thickness": 1.0,
+     "thickness_unit": "waves",
+     "layer_type": "undoped"
+    },
+    {
+     "kind": "group",
+     "name": "RPG",
+     "repeats": 14,
+     "children": [
+      {
+       "kind": "layer",
+       "name": "QW In0.16Ga0.84As",
+       "material": "InGaAs",
+       "x": 0.16,
+       "y": 0.0,
+       "thickness": 8,
+       "thickness_unit": "nm",
+       "layer_type": "active"
+      },
+      {
+       "kind": "layer",
+       "name": "GaAs0.9P0.1 strain comp.",
+       "material": "Generic",
+       "x": 0,
+       "y": 0.0,
+       "thickness": 25.7,
+       "thickness_unit": "nm",
+       "layer_type": "undoped",
+       "index_mode": "fixed",
+       "n_real": 3.45
+      },
+      {
+       "kind": "layer",
+       "name": "Barrier Al0.08Ga0.92As",
+       "material": "AlGaAs",
+       "x": 0.08,
+       "y": 0.0,
+       "thickness": 0.3805,
+       "thickness_unit": "waves",
+       "layer_type": "undoped"
+      }
+     ],
+     "role": "none"
+    },
+    {
+     "kind": "layer",
+     "name": "Spacer Al0.08Ga0.92As",
+     "material": "AlGaAs",
+     "x": 0.08,
+     "y": 0.0,
+     "thickness": 0.5,
+     "thickness_unit": "waves",
+     "layer_type": "undoped"
+    },
+    {
+     "kind": "layer",
+     "name": "Al0.8Ga0.2As",
+     "material": "AlGaAs",
+     "x": 0.8,
+     "y": 0.0,
+     "thickness": 0.25,
+     "thickness_unit": "waves",
+     "layer_type": "undoped"
+    },
+    {
+     "kind": "group",
+     "name": "HR mirror",
+     "repeats": 30,
+     "children": [
+      {
+       "kind": "layer",
+       "name": "GaAs",
+       "material": "AlGaAs",
+       "x": 0.0,
+       "y": 0.0,
+       "thickness": 0.25,
+       "thickness_unit": "waves",
+       "layer_type": "undoped"
+      },
+      {
+       "kind": "layer",
+       "name": "Al0.8Ga0.2As",
+       "material": "AlGaAs",
+       "x": 0.8,
+       "y": 0.0,
+       "thickness": 0.25,
+       "thickness_unit": "waves",
+       "layer_type": "undoped"
+      }
+     ],
+     "role": "bottom_dbr"
+    }
+   ],
+   "top": {
+    "name": "Air",
+    "material": "Air",
+    "thickness": 0,
+    "thickness_unit": "nm"
+   },
+   "substrate": {
+    "name": "Heat sink (Au)",
+    "material": "Au",
+    "thickness": 0,
+    "thickness_unit": "nm"
+   }
+  },
+  "layout": "linear",
+  "window_nm": 40,
+  "cavity": {
+   "L1_mm": 20.0,
+   "m1": {
+    "R_mm": 25.0,
+    "R_pct": 98.0
+   }
+  },
+  "pump": {
+   "shape": "tophat",
+   "radius_um": 50.0
+  },
+  "loss_pct": 0.5,
+  "name": "980 nm OPS-VECSEL (Kuznetsov et al. 1999)",
+  "source": "M. Kuznetsov, F. Hakimi, R. Sprague, A. Mooradian, IEEE J. Sel. Top. Quantum Electron. 5, 561 (1999), Fig. 6, Table I and Fig. 4.",
+  "notes": "Chip from Fig. 6 and the text: 30-pair Al0.8Ga0.2As/GaAs mirror (R ~ 99.9 %), 14 strained In0.16Ga0.84As 8 nm QWs with 25.7 nm GaAs0.9P0.1 strain compensation in Al0.08Ga0.92As pump-absorbing barriers (resonant periodic gain), Al0.3Ga0.7As 3 lambda/2 window, quarter-wave AR coating n = 1.86 (Fig. 8). Cavity from Fig. 4 and Table I: chip to 25 mm radius output coupler, 20 mm, R_ext = 98 % (Fig. 9 range 96-99 %), round-trip loss factor 0.99 (0.5 % per pass), 100 um diameter pump spot. Assumptions: the barrier is thinned so each QW period is exactly lambda/2 (the figure labels it lambda/2); GaAs0.9P0.1 index 3.45 (not given); the heat-sink side behind the mirror is gold."
+ }
+}
