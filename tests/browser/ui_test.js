@@ -538,6 +538,7 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
     await p.dragAndDrop('#vx-stack .chip[data-tpl="spreader"]', '#vx-stack .dg-bnd[data-path="top"]'); await idle(p, 600); await solved();
     let d = await p.evaluate(() => ({ n0: vxChip().stack[0].name, m: vxChip().stack[0].material, sel: VX.sel.join(","), e: VX.err, g: VX.res && VX.res.threshold.g_eff_th_cm }));
     ok(d.m === "Diamond" && d.sel === "stack,0" && !d.e && d.g > 0, "vecsel", `drag a heat spreader in: ${JSON.stringify(d)}`);
+    await p.evaluate(() => document.getElementById("vx-stack").scrollIntoView({ block: "start" })); await idle(p, 100);   // source and target both in view
     await p.dragAndDrop('#vx-stack .dg-layer[data-path="stack,0"]', '#vx-stack .dg-bnd[data-path="sub"]'); await idle(p, 600);
     d = await p.evaluate(() => { const st = vxChip().stack; return { last: st[st.length - 1].material, first: st[0].material }; });
     ok(d.last === "Diamond" && d.first !== "Diamond", "vecsel", `drag a layer to the back: ${JSON.stringify(d)}`);
@@ -565,6 +566,17 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
     ok(await p.evaluate(() => !S.design.vecsel && document.getElementById("vx-body").style.display === "none"), "vecsel", "Remove the VECSEL did not remove it");
     await p.click("#btn-undo"); await idle(p, 600);
     ok(await p.evaluate(() => !!vxV() && document.getElementById("vx-body").style.display !== "none"), "vecsel", "undo did not restore the removed VECSEL");
+    // Kahle 2016 MECSEL template; then the coherent heat-spreader option (diamond fringes), off again by undo
+    await p.selectOption("#vx-tpl", "kahle2016"); await idle(p, 600); await solved();
+    r = await p.evaluate(() => ({ e: VX.err, lay: VX.res && VX.res.layout, res: VX.res && VX.res.chip.res_nm, w: VX.res && VX.res.spot_chip_um.tangential, coh: document.getElementById("vx-coh").checked, n: VX.res && VX.res.threshold.lam_nm.length }));
+    ok(!r.e && r.lay === "membrane" && Math.abs(r.res - 665) < 3 && Math.abs(2 * r.w - 76) < 2 && !r.coh, "vecsel", `Kahle 2016 template: ${JSON.stringify(r)}`);
+    await checkArea(p, "vecsel (Kahle 2016)", "#tab-vecsel", "vx_kahle");
+    await p.check("#vx-coh"); await idle(p, 600); await p.waitForFunction((n) => VX.res && VX.res.threshold.lam_nm.length > n, r.n, { timeout: 120000 }); await idle(p, 300);
+    d = await p.evaluate(() => ({ e: VX.err, saved: !!vxV().coherent_spreaders, n: VX.res.threshold.lam_nm.length, plots: ["plot-vx-refl", "plot-vx-gth", "plot-vx-field"].filter((id) => document.getElementById(id).data).length }));
+    ok(!d.e && d.saved && d.n > 2000 && d.plots === 3, "vecsel", `coherent heat spreaders: ${JSON.stringify(d)}`);
+    await checkArea(p, "vecsel (coherent spreaders)", "#tab-vecsel", "vx_coh");
+    await p.click("#btn-undo"); await idle(p, 600);
+    ok(await p.evaluate(() => !vxV().coherent_spreaders && !document.getElementById("vx-coh").checked), "vecsel", "undo did not turn the coherent option off");
     await tab(p, "field");
   }
 
