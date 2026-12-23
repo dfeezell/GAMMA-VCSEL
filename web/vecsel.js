@@ -13,7 +13,8 @@ const VX_LAYOUTS = [
   ["v_fold", "V cavity, chip as the fold", "Two external end mirrors with the chip as the fold mirror between them: the beam meets the chip twice per pass."],
   ["membrane", "Membrane between two mirrors", "A gain membrane with no Bragg mirror, bonded to heat spreaders or free-standing, between two external mirrors; the beam passes through it."],
 ];
-const VX_TEMPLATES = [["kuz1999", "980 nm OPS-VECSEL (Kuznetsov et al. 1999)", "vecsel/ops_980nm_kuznetsov1999.vecsel.json"]];
+const VX_TEMPLATES = [["kuz1999", "980 nm OPS-VECSEL (Kuznetsov et al. 1999)", "vecsel/ops_980nm_kuznetsov1999.vecsel.json"],
+  ["kahle2016", "665 nm AlGaInP MECSEL (Kahle et al. 2016)", "vecsel/mecsel_665nm_kahle2016.vecsel.json"]];
 // building blocks for the chip
 const VX_PALETTE = {
   layer: { label: "Layer", hint: "single layer (GaAs, quarter wave)", make: () => newLayer() },
@@ -214,6 +215,7 @@ function vxFromDesign() {
   vxEl("vx-layout").value = v.layout || "linear";
   vxEl("vx-lam").value = v.chip.design_wavelength;
   vxEl("vx-pshape").value = v.pump.shape || "tophat";
+  vxEl("vx-coh").checked = !!v.coherent_spreaders;
   const box = (o, k) => (o[k] == null ? "" : o[k]);
   VX_FIELDS.forEach(([id, sec, k]) => { const o = sec === "cavity" ? v.cavity : sec === "m1" ? v.cavity.m1 : sec === "m2" ? v.cavity.m2 : sec === "pump" ? v.pump : v; vxEl(id).value = box(o, k); });
   vxLayoutUI(); vxInfo(); vxRenderBuilder(); vxRenderProps();
@@ -344,7 +346,7 @@ function vxPlots(r) {
   const F = VX.field;
   if (F && F.z_nm) {
     const z = F.z_nm.map((x) => x / 1000);
-    const wells = (F.layers || []).reduce((acc, L) => { acc.z += L.d_nm; if (L.active) acc.s.push({ type: "rect", xref: "x", yref: "paper", x0: (acc.z - L.d_nm) / 1000, x1: acc.z / 1000, y0: 0, y1: 1, fillcolor: "rgba(217,72,15,0.15)", line: { width: 0 } }); return acc; }, { z: 0, s: [] }).s;
+    const wells = (F.layers || []).filter((L) => L.shown !== false).reduce((acc, L) => { acc.z += L.d_nm; if (L.active) acc.s.push({ type: "rect", xref: "x", yref: "paper", x0: (acc.z - L.d_nm) / 1000, x1: acc.z / 1000, y0: 0, y1: 1, fillcolor: "rgba(217,72,15,0.15)", line: { width: 0 } }); return acc; }, { z: 0, s: [] }).s;
     Plotly.react(vxEl("plot-vx-field"), [
       { x: z, y: F.E2, mode: "lines", line: { color: "#7048e8", width: 1.6 }, hovertemplate: "%{x:.4f} µm<br>|E|² = %{y:.3f}<extra></extra>" },
       { x: z, y: F.n, mode: "lines", yaxis: "y2", line: { color: "#495057", width: 1.2 }, hovertemplate: "%{x:.4f} µm<br>n = %{y:.4f}<extra></extra>" }],
@@ -441,6 +443,7 @@ function initVecselTab() {
   });
   vxEl("vx-lam").addEventListener("change", (e) => { const v = vxV(); const x = Number(e.target.value); if (!v) return; if (!(x > 0)) { toast("Enter a positive wavelength.", true); e.target.value = v.chip.design_wavelength; return; } v.chip.design_wavelength = x; vxChanged(); });
   vxEl("vx-pshape").addEventListener("change", (e) => { const v = vxV(); if (!v) return; v.pump.shape = e.target.value; vxChanged(); });
+  vxEl("vx-coh").addEventListener("change", (e) => { const v = vxV(); if (!v) return; if (e.target.checked) v.coherent_spreaders = true; else delete v.coherent_spreaders; vxChanged(); });
   VX_FIELDS.forEach(([id]) => vxEl(id).addEventListener("change", () => { if (vxToDesign(id)) vxChanged(); }));
   vxEl("vx-props").addEventListener("change", vxPropChange);
   vxEl("vx-props").addEventListener("click", (e) => { const b = e.target.closest("[data-vxact]"); if (b) vxAct(b.dataset.vxact); });

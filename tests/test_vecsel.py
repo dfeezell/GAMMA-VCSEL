@@ -1,5 +1,7 @@
 """VECSEL module: chip optics against independent calculations, threshold bookkeeping, layouts."""
 import copy
+import json
+import os
 import math
 
 import numpy as np
@@ -191,3 +193,49 @@ def test_membrane_layout_warns_for_a_mirror_chip():
     r = vecsel.analyze(d)
     assert r["cavity"]["stable"]
     assert any("membrane layout needs a chip" in w for w in r["warnings"])
+
+
+# ------------------------------------------------------------------ Kahle et al., Optica 3, 1506 (2016): AlGaInP MECSEL
+def _kahle():
+    return json.load(open(os.path.join(os.path.dirname(__file__), "..", "examples", "vecsel",
+                                       "mecsel_665nm_kahle2016.vecsel.json")))["vecsel"]
+
+
+def test_kahle_membrane_thickness_and_resonance():
+    v = _kahle()
+    st = vecsel.chip_structure(v)
+    fl = st.flatten()
+    membrane = sum(f.thickness_nm for f in fl if f.layer.material != "Diamond" and "AR" not in f.path)
+    assert membrane == pytest.approx(587, abs=1.0)                  # paper: 587 nm designed
+    r = vecsel.analyze({"vecsel": v})
+    assert r["chip"]["res_nm"] == pytest.approx(665, abs=3)          # paper: designed for 665 nm
+    assert r["chip"]["gamma_z_res"] > 1.25                          # RPG: wells at the antinodes
+
+
+def test_kahle_mode_diameter_at_the_membrane():
+    v = _kahle()
+    st = vecsel.chip_structure(v)
+    r = abcd.solve_cavity(vecsel.cavity_elements(v, st), 657.0)
+    assert r["stable"]
+    w = r["planes"]["tangential"]["spots"][1]["w_um"]
+    assert 2 * w == pytest.approx(76, abs=2)                         # paper: about 76 µm
+
+
+def test_kahle_coherent_diamond_fringe_spacing():
+    v = _kahle()
+    v["coherent_spreaders"] = True
+    st = vecsel.chip_structure(v)
+    lam = np.linspace(656, 658, 4001)
+    _, T, _ = vecsel.chip_powers(st, lam, 0.0, back=False)
+    pk = np.where((T[1:-1] > T[:-2]) & (T[1:-1] > T[2:]))[0] + 1
+    assert np.mean(np.diff(lam[pk])) == pytest.approx(0.16, abs=0.01)  # paper: about 0.16 nm
+
+
+def test_coherent_option_off_by_default_changes_nothing():
+    v = _kahle()
+    a = vecsel.analyze({"vecsel": v})
+    v["coherent_spreaders"] = False
+    b = vecsel.analyze({"vecsel": v})
+    assert a["threshold"]["g_eff_th_cm"] == b["threshold"]["g_eff_th_cm"]
+    _, T, _ = vecsel.chip_powers(vecsel.chip_structure(v), np.linspace(656, 658, 401), 0.0, back=False)
+    assert np.ptp(T) < 0.01                                            # incoherent: no fringes

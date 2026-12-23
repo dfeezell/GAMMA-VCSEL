@@ -66,7 +66,9 @@ def chip_structure(v):
          "temperature": chip.get("temperature", 23.0), "stack": chip["stack"],
          "top": chip.get("top") or {"name": "Air", "material": "Air", "thickness": 0, "thickness_unit": "nm"},
          "substrate": chip.get("substrate") or {"name": "Air", "material": "Air", "thickness": 0, "thickness_unit": "nm"}}
-    return Structure.from_dict(d)
+    st = Structure.from_dict(d)
+    st.vecsel_coherent = bool((v or {}).get("coherent_spreaders"))     # option: thick layers coherent (fringes)
+    return st
 
 
 def _flat(st):
@@ -97,12 +99,12 @@ def _indices(st, fl, lam, g_eff):
     return top, [n - dk if a else n for n, a in zip(n0, act)], sub
 
 
-def _blocks(fl):
+def _blocks(fl, coherent=False):
     """Split the flat layer list at incoherent layers.  Returns a list of
-    ("coh", [i...]) and ("inc", i) entries in top-to-bottom order."""
+    ("coh", [i...]) and ("inc", i) entries in top-to-bottom order.  coherent=True: one coherent block."""
     out, cur = [], []
     for i, f in enumerate(fl):
-        if f.thickness_nm > INCOHERENT_NM:
+        if f.thickness_nm > INCOHERENT_NM and not coherent:
             out.append(("coh", cur)); cur = []
             out.append(("inc", i))
         else:
@@ -136,7 +138,7 @@ def chip_powers(st, lam, g_eff=0.0, fl=None, back=True):
     lam = np.atleast_1d(np.asarray(lam, float))
     fl = fl or _flat(st)
     top, ns, sub = _indices(st, fl, lam, g_eff)
-    blocks = _blocks(fl)
+    blocks = _blocks(fl, getattr(st, "vecsel_coherent", False))
     if len(blocks) == 1 and not back:                # no thick layers: a single coherent stack
         nl = [top] + ns + [sub]
         _, _, Rf, Tf = tmm.reflection_from_top(nl, [f.thickness_nm for f in fl], lam)
@@ -162,8 +164,8 @@ def chip_powers(st, lam, g_eff=0.0, fl=None, back=True):
     return np.real(R_top), np.real(T), np.real(R_back)
 
 
-def _active_block(fl):
-    blocks = _blocks(fl)
+def _active_block(fl, coherent=False):
+    blocks = _blocks(fl, coherent)
     for k, (kind, item) in enumerate(blocks):
         if kind == "coh" and any(fl[i].layer.is_active for i in item):
             return k, item, blocks
@@ -176,7 +178,7 @@ def chip_field(st, lam_nm, g_eff=0.0, points=1600):
     fl = _flat(st)
     lam = np.array([float(lam_nm)])
     top, ns, sub = _indices(st, fl, lam, g_eff)
-    k, item, blocks = _active_block(fl)
+    k, item, blocks = _active_block(fl, getattr(st, "vecsel_coherent", False))
     if k is None:
         item = blocks[0][1] if blocks[0][0] == "coh" else []
         k = 0
@@ -187,10 +189,13 @@ def chip_field(st, lam_nm, g_eff=0.0, points=1600):
     tops = tmm.fields_up(n_list, d_list, lam, (np.ones(1, complex), below * np.ones(1, complex)))
     A0, _ = tmm.amplitudes(*tops[0], n_list[0])
     scale = 1.0 / A0
-    total = sum(d_list) or 1.0
+    # thick layers (coherent heat spreaders) are solved but not drawn: thousands of fringes would alias the plot
+    total = sum(d for d in d_list if d <= INCOHERENT_NM) or 1.0
     z_all, E2, nr = [], [], []
     z0 = 0.0
     for j, i in enumerate(item, start=1):
+        if d_list[j - 1] > INCOHERENT_NM:
+            continue
         E, H = tops[j]
         A, B = tmm.amplitudes(E, H, n_list[j])
         d = d_list[j - 1]
@@ -202,7 +207,8 @@ def chip_field(st, lam_nm, g_eff=0.0, points=1600):
         z0 += d
     if not item:
         return {"z_nm": [], "E2": [], "n": [], "layers": []}
-    layers = [{"name": fl[i].path, "d_nm": fl[i].thickness_nm, "active": fl[i].layer.is_active} for i in item]
+    layers = [{"name": fl[i].path, "d_nm": fl[i].thickness_nm, "active": fl[i].layer.is_active,
+               "shown": fl[i].thickness_nm <= INCOHERENT_NM} for i in item]
     return {"z_nm": np.concatenate(z_all), "E2": np.concatenate(E2), "n": np.concatenate(nr), "layers": layers}
 
 
@@ -212,7 +218,7 @@ def chip_phase_gdd(st, lam, fl=None):
     fl = fl or _flat(st)
     lam = np.asarray(lam, float)
     top, ns, sub = _indices(st, fl, lam, 0.0)
-    k, item, blocks = _active_block(fl)
+    k, item, blocks = _active_block(fl, getattr(st, "vecsel_coherent", False))
     if k is None:
         return None
     above = top if k == 0 else ns[blocks[k - 1][1]]
@@ -344,7 +350,12 @@ def analyze(design, options=None):
 
     # ---- chip spectra
     win = float(v.get("window_nm", 25.0) or 25.0)
-    lam = np.linspace(lam0 - win, lam0 + win, int(options.get("points", 801)))
+    npts = int(options.get("points", 801))
+    if st.vecsel_coherent:                   # resolve the fringes of thick coherent layers (>= 10 points per fringe)
+        nd = max([np.real(f.layer.index(np.array([lam0])))[0] * f.thickness_nm for f in fl if f.thickness_nm > INCOHERENT_NM] or [0])
+        if nd > 0:
+            npts = max(npts, min(20001, int(np.ceil(2 * win / (lam0 ** 2 / (2 * nd) / 10))) + 1))
+    lam = np.linspace(lam0 - win, lam0 + win, npts)
     R0, T0, Rb0 = chip_powers(st, lam, 0.0, fl)
     dg = 10.0
     Rp, Tp, _ = chip_powers(st, lam, dg, fl, back=False)

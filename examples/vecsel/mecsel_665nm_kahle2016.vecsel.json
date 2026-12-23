@@ -1,0 +1,308 @@
+{
+ "format": "vcsel-sim-vecsel",
+ "version": 1,
+ "vecsel": {
+  "chip": {
+   "name": "Kahle 2016 MECSEL membrane",
+   "design_wavelength": 665.0,
+   "stack": [
+    {
+     "kind": "layer",
+     "name": "AR coating",
+     "material": "Generic",
+     "x": 0,
+     "y": 0.0,
+     "thickness": 0.25,
+     "thickness_unit": "waves",
+     "layer_type": "dielectric",
+     "index_mode": "fixed",
+     "n_real": 1.55
+    },
+    {
+     "kind": "layer",
+     "name": "Diamond heat spreader 1",
+     "material": "Diamond",
+     "x": 0,
+     "y": 0.0,
+     "thickness": 540000,
+     "thickness_unit": "nm",
+     "layer_type": "dielectric"
+    },
+    {
+     "kind": "layer",
+     "name": "Cap (Al0.1Ga0.9)0.51In0.49P",
+     "material": "AlGaInP_Adachi",
+     "x": 0.051,
+     "y": 0.0,
+     "thickness": 10,
+     "thickness_unit": "nm",
+     "layer_type": "undoped"
+    },
+    {
+     "kind": "layer",
+     "name": "EBL Al0.52In0.48P",
+     "material": "AlGaInP_Adachi",
+     "x": 0.51,
+     "y": 0.0,
+     "thickness": 12,
+     "thickness_unit": "nm",
+     "layer_type": "undoped"
+    },
+    {
+     "kind": "layer",
+     "name": "Cladding (Al0.55Ga0.45)0.51In0.49P",
+     "material": "AlGaInP_Adachi",
+     "x": 0.2805,
+     "y": 0.0,
+     "thickness": 61.89,
+     "thickness_unit": "nm",
+     "layer_type": "undoped"
+    },
+    {
+     "kind": "group",
+     "name": "RPG (4 QWs + spacer)",
+     "repeats": 4,
+     "role": "none",
+     "children": [
+      {
+       "kind": "layer",
+       "name": "QW Ga0.4In0.6P",
+       "material": "AlGaInP_Adachi",
+       "x": 0.0,
+       "y": 0.0,
+       "thickness": 5,
+       "thickness_unit": "nm",
+       "layer_type": "active"
+      },
+      {
+       "kind": "layer",
+       "name": "Barrier (Al0.33Ga0.67)0.51In0.49P",
+       "material": "AlGaInP_Adachi",
+       "x": 0.1683,
+       "y": 0.0,
+       "thickness": 4,
+       "thickness_unit": "nm",
+       "layer_type": "undoped"
+      },
+      {
+       "kind": "layer",
+       "name": "QW Ga0.4In0.6P",
+       "material": "AlGaInP_Adachi",
+       "x": 0.0,
+       "y": 0.0,
+       "thickness": 5,
+       "thickness_unit": "nm",
+       "layer_type": "active"
+      },
+      {
+       "kind": "layer",
+       "name": "Barrier (Al0.33Ga0.67)0.51In0.49P",
+       "material": "AlGaInP_Adachi",
+       "x": 0.1683,
+       "y": 0.0,
+       "thickness": 4,
+       "thickness_unit": "nm",
+       "layer_type": "undoped"
+      },
+      {
+       "kind": "layer",
+       "name": "QW Ga0.4In0.6P",
+       "material": "AlGaInP_Adachi",
+       "x": 0.0,
+       "y": 0.0,
+       "thickness": 5,
+       "thickness_unit": "nm",
+       "layer_type": "active"
+      },
+      {
+       "kind": "layer",
+       "name": "Barrier (Al0.33Ga0.67)0.51In0.49P",
+       "material": "AlGaInP_Adachi",
+       "x": 0.1683,
+       "y": 0.0,
+       "thickness": 4,
+       "thickness_unit": "nm",
+       "layer_type": "undoped"
+      },
+      {
+       "kind": "layer",
+       "name": "QW Ga0.4In0.6P",
+       "material": "AlGaInP_Adachi",
+       "x": 0.0,
+       "y": 0.0,
+       "thickness": 5,
+       "thickness_unit": "nm",
+       "layer_type": "active"
+      },
+      {
+       "kind": "layer",
+       "name": "Barrier (Al0.33Ga0.67)0.51In0.49P",
+       "material": "AlGaInP_Adachi",
+       "x": 0.1683,
+       "y": 0.0,
+       "thickness": 64.82,
+       "thickness_unit": "nm",
+       "layer_type": "undoped"
+      }
+     ]
+    },
+    {
+     "kind": "layer",
+     "name": "QW Ga0.4In0.6P",
+     "material": "AlGaInP_Adachi",
+     "x": 0.0,
+     "y": 0.0,
+     "thickness": 5,
+     "thickness_unit": "nm",
+     "layer_type": "active"
+    },
+    {
+     "kind": "layer",
+     "name": "Barrier (Al0.33Ga0.67)0.51In0.49P",
+     "material": "AlGaInP_Adachi",
+     "x": 0.1683,
+     "y": 0.0,
+     "thickness": 4,
+     "thickness_unit": "nm",
+     "layer_type": "undoped"
+    },
+    {
+     "kind": "layer",
+     "name": "QW Ga0.4In0.6P",
+     "material": "AlGaInP_Adachi",
+     "x": 0.0,
+     "y": 0.0,
+     "thickness": 5,
+     "thickness_unit": "nm",
+     "layer_type": "active"
+    },
+    {
+     "kind": "layer",
+     "name": "Barrier (Al0.33Ga0.67)0.51In0.49P",
+     "material": "AlGaInP_Adachi",
+     "x": 0.1683,
+     "y": 0.0,
+     "thickness": 4,
+     "thickness_unit": "nm",
+     "layer_type": "undoped"
+    },
+    {
+     "kind": "layer",
+     "name": "QW Ga0.4In0.6P",
+     "material": "AlGaInP_Adachi",
+     "x": 0.0,
+     "y": 0.0,
+     "thickness": 5,
+     "thickness_unit": "nm",
+     "layer_type": "active"
+    },
+    {
+     "kind": "layer",
+     "name": "Barrier (Al0.33Ga0.67)0.51In0.49P",
+     "material": "AlGaInP_Adachi",
+     "x": 0.1683,
+     "y": 0.0,
+     "thickness": 4,
+     "thickness_unit": "nm",
+     "layer_type": "undoped"
+    },
+    {
+     "kind": "layer",
+     "name": "QW Ga0.4In0.6P",
+     "material": "AlGaInP_Adachi",
+     "x": 0.0,
+     "y": 0.0,
+     "thickness": 5,
+     "thickness_unit": "nm",
+     "layer_type": "active"
+    },
+    {
+     "kind": "layer",
+     "name": "Cladding (Al0.55Ga0.45)0.51In0.49P",
+     "material": "AlGaInP_Adachi",
+     "x": 0.2805,
+     "y": 0.0,
+     "thickness": 61.89,
+     "thickness_unit": "nm",
+     "layer_type": "undoped"
+    },
+    {
+     "kind": "layer",
+     "name": "EBL Al0.52In0.48P",
+     "material": "AlGaInP_Adachi",
+     "x": 0.51,
+     "y": 0.0,
+     "thickness": 12,
+     "thickness_unit": "nm",
+     "layer_type": "undoped"
+    },
+    {
+     "kind": "layer",
+     "name": "Cap (Al0.1Ga0.9)0.51In0.49P",
+     "material": "AlGaInP_Adachi",
+     "x": 0.051,
+     "y": 0.0,
+     "thickness": 10,
+     "thickness_unit": "nm",
+     "layer_type": "undoped"
+    },
+    {
+     "kind": "layer",
+     "name": "Diamond heat spreader 2",
+     "material": "Diamond",
+     "x": 0,
+     "y": 0.0,
+     "thickness": 554000,
+     "thickness_unit": "nm",
+     "layer_type": "dielectric"
+    },
+    {
+     "kind": "layer",
+     "name": "AR coating",
+     "material": "Generic",
+     "x": 0,
+     "y": 0.0,
+     "thickness": 0.25,
+     "thickness_unit": "waves",
+     "layer_type": "dielectric",
+     "index_mode": "fixed",
+     "n_real": 1.55
+    }
+   ],
+   "top": {
+    "name": "Air",
+    "material": "Air",
+    "thickness": 0,
+    "thickness_unit": "nm"
+   },
+   "substrate": {
+    "name": "Air",
+    "material": "Air",
+    "thickness": 0,
+    "thickness_unit": "nm"
+   }
+  },
+  "layout": "membrane",
+  "window_nm": 25,
+  "cavity": {
+   "L1_mm": 99.0,
+   "L2_mm": 49.05,
+   "m1": {
+    "R_mm": 100.0,
+    "R_pct": 99.9
+   },
+   "m2": {
+    "R_mm": 50.0,
+    "R_pct": 96.0
+   }
+  },
+  "pump": {
+   "shape": "tophat",
+   "radius_um": 40.0
+  },
+  "loss_pct": 0.5,
+  "name": "665 nm AlGaInP MECSEL (Kahle et al. 2016)",
+  "source": "H. Kahle, C. M. N. Mateo, U. Brauch, P. Tatar-Mathes, R. Bek, M. Jetter, T. Graf, P. Michler, Optica 3, 1506 (2016), Figs. 1 and 2 and the text.",
+  "notes": "Membrane from the paper: 20 compressively strained Ga0.4In0.6P QWs (5 nm, 4 nm (Al0.33Ga0.67)0.51In0.49P barriers) in 5 packages of 4 at the antinodes of a 3\u03bb cavity designed for 665 nm, (Al0.55Ga0.45)0.51In0.49P cladding, a 12 nm AlInP electron barrier and a 10 nm (Al0.1Ga0.9)0.51In0.49P cap on each side; total 587 nm (paper: 587 nm designed, 590 nm by SEM). The membrane is bonded between two diamond heat spreaders (540 and 554 \u00b5m), AR-coated on the outside (modeled as ideal quarter-wave n = 1.55 layers). Cavity: HR mirror r = 100 mm (> 99.9 %), OC r = 50 mm (96 %), length about 148.5 mm with the membrane at the waist. L1 = 99.0 and L2 = 49.05 mm are chosen here so that L1 + L2 plus the diamonds' air-equivalent thickness d/n is 148.5 mm; this near-concentric cavity is very sensitive to length (0.2 mm changes the mode diameter by about 4 \u00b5m). Paper: mode diameter about 76 \u00b5m at the membrane. Pump spot about 80 \u00b5m diameter at 532 nm. Assumptions: the strained Ga0.4In0.6P wells use the lattice-matched Ga0.51In0.49P index (Adachi), AlInP uses Al0.51In0.49P; cladding and spacer thicknesses are computed here to put the packages on the antinodes. Our index model (Adachi) puts the packages on the antinodes when the layers are computed for 656.7 nm; this gives the paper's 587 nm total and a resonance near 666 nm (paper: designed for 665 nm). Turn on 'Coherent heat spreaders' to see the diamond Fabry\u2013Perot fringes (0.16 nm apart, as in the paper's spectra). Measured: lasing near 657 nm, threshold 1.0 W incident pump, slope 22.3 %, 595 mW."
+ }
+}
