@@ -10,7 +10,7 @@
 <meta name="description" content="Browser-based 1D transfer-matrix VCSEL design tool: layer stacks, threshold gain, standing-wave field, mirror reflectance.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="web/app.css?v=3.133">
+<link rel="stylesheet" href="web/app.css?v=3.134">
 <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
 </head>
@@ -61,6 +61,9 @@
             <button data-act="tpl-inp_1550_sb">1550 nm InP VCSEL, AlGaAsSb DBRs (UCSB 2001)</button>
             <div class="menu-sep">Mirrors</div>
             <button data-act="tpl-dielectric_dbr">Ta2O5/SiO2 dielectric DBR</button>
+            <div class="menu-sep">VECSELs (opens the VECSEL tab)</div>
+            <button data-act="vxtpl-kuz1999">980 nm OPS-VECSEL (Kuznetsov et al. 1999)</button>
+            <button data-act="vxtpl-kahle2016">665 nm AlGaInP MECSEL (Kahle et al. 2016)</button>
           </div>
         </div>
         <div class="menu-sep">Files</div>
@@ -79,21 +82,21 @@
     <a class="btn" id="btn-manual" href="docs/GAMMA-VCSEL_Manual.pdf" target="_blank" rel="noopener" title="Full user manual: operation, physics, assumptions and limitations (PDF, opens in a new tab)">Manual<span class="lng"> (PDF)</span></a>
     <button class="btn" id="btn-undo" title="Undo the last change to the design (Ctrl+Z)" disabled>↶<span class="lng"> Undo</span></button>
     <button class="btn" id="btn-redo" title="Redo (Ctrl+Y or Ctrl+Shift+Z)" disabled>↷<span class="lng"> Redo</span></button>
-    <label class="lam"><span>λ<sub>design</sub></span>
+    <label class="lam vx-only-vcsel"><span>λ<sub>design</sub></span>
       <input type="number" id="design-lambda" step="0.1" min="100" max="20000"> nm
     </label>
-    <label class="lam" title="Structure temperature. Used by temperature-dependent materials (AlGaAs Gehrsitz); other materials ignore it.">T
+    <label class="lam vx-only-vcsel" title="Structure temperature. Used by temperature-dependent materials (AlGaAs Gehrsitz); other materials ignore it.">T
       <input type="number" id="design-temp" step="1" min="-273" max="1000" style="width:4.5em"> °C
     </label>
-    <button class="btn" id="btn-tune" title="Vertical's Marks / Force Wave: scale the marked layers so the cavity resonates at the design wavelength">Tune cavity</button>
-    <div class="menu">
+    <button class="btn vx-only-vcsel" id="btn-tune" title="Vertical's Marks / Force Wave: scale the marked layers so the cavity resonates at the design wavelength">Tune cavity</button>
+    <div class="menu vx-only-vcsel">
       <button class="btn" id="btn-center" data-menu="center" title="Slide the wells along the standing wave: scales the marked layer above the wells and re-tunes the marked layer below them so the cavity stays resonant at λ design">Center wells ▾</button>
       <div class="menu-list" id="menu-center">
         <button id="cw-enh" title="Put the wells where the standing wave is strongest (largest gain enhancement factor Γenh). The usual choice.">Maximize Γ<sub>enh</sub>: wells on the standing-wave peak</button>
         <button id="cw-gth" title="Choose the position with the lowest threshold material gain gth (a full threshold solve at each trial position): includes the change of Γ and the absorption of the layers that move. Keeps the cavity order. Slower.">Minimize g<sub>th</sub>: includes losses of the moved layers (slower)</button>
       </div>
     </div>
-    <button class="btn" id="btn-retarget" title="Scale the whole design to another wavelength (keeps every layer's optical thickness, with dispersion) and check for absorbing layers">Retarget λ…</button>
+    <button class="btn vx-only-vcsel" id="btn-retarget" title="Scale the whole design to another wavelength (keeps every layer's optical thickness, with dispersion) and check for absorbing layers">Retarget λ…</button>
     <button class="btn primary" id="btn-run" title="Threshold + full analysis (Ctrl+Enter)">▶ Analyze</button>
   </div>
   <input type="file" id="file-input" accept=".json,.vrt" hidden>
@@ -122,6 +125,20 @@
       <div id="stack" class="stack"></div>
       <div id="stack-diagram" class="stack-diagram"></div>
       <div class="stack-foot" id="stack-foot"></div>
+    </div>
+    <div class="panel vx-side" id="vx-side">
+      <div class="panel-head">
+        <h2 id="vx-chip-name" title="The VECSEL chip, edited here while the VECSEL tab is open. The VCSEL stack returns on every other tab.">VECSEL chip</h2>
+        <span class="hint">top = cavity side</span>
+        <button class="icon" id="vx-wide" title="Make the chip panel wider">⇔</button>
+      </div>
+      <div id="vx-stack" class="vx-stack"></div>
+      <div id="vx-side-empty" class="note" style="padding:12px">No VECSEL in this design yet. Choose a template on the VECSEL tab, or use the main stack’s layers as the chip.</div>
+      <div class="stack-foot" id="vx-foot"></div>
+    </div>
+    <div class="panel vx-side vx-side-props" id="vx-side-props">
+      <div class="panel-head"><h3>Chip layer</h3></div>
+      <div id="vx-props" class="vx-props"></div>
     </div>
     <div class="panel props-panel">
       <div class="panel-head"><h3 id="props-title">Properties</h3><button class="icon" id="btn-props" title="Hide or show the properties editor (hide it to see more of the stack)">▾ Hide</button></div>
@@ -397,11 +414,6 @@
           <span class="hint">Threshold is given as the material gain the wells need; the pump power follows in a later version.</span>
         </div>
         <div class="vx-main">
-          <div class="vx-left">
-            <div class="vx-head"><b>Chip</b> <span class="hint">top = cavity side; drag blocks in, drag layers to move them; click one to edit it below</span></div>
-            <div id="vx-stack" class="vx-stack"></div>
-            <div id="vx-props" class="vx-props"></div>
-          </div>
           <div class="vx-right"><div id="vx-cav"></div><div id="vx-out"></div></div>
         </div>
         <div class="ar-plots">
@@ -466,15 +478,15 @@
 </dialog>
 <div id="toast" class="toast"></div>
 
-<script src="web/about.js?v=3.133"></script>
-<script src="web/stackviz.js?v=3.133"></script>
-<script src="web/app.js?v=3.133"></script>
-<script src="web/editor.js?v=3.133"></script>
-<script src="web/sweep.js?v=3.133"></script>
-<script src="web/active.js?v=3.133"></script>
-<script src="web/retarget.js?v=3.133"></script>
-<script src="web/measured.js?v=3.133"></script>
-<script src="web/aperture.js?v=3.133"></script>
-<script src="web/vecsel.js?v=3.133"></script>
+<script src="web/about.js?v=3.134"></script>
+<script src="web/stackviz.js?v=3.134"></script>
+<script src="web/app.js?v=3.134"></script>
+<script src="web/editor.js?v=3.134"></script>
+<script src="web/sweep.js?v=3.134"></script>
+<script src="web/active.js?v=3.134"></script>
+<script src="web/retarget.js?v=3.134"></script>
+<script src="web/measured.js?v=3.134"></script>
+<script src="web/aperture.js?v=3.134"></script>
+<script src="web/vecsel.js?v=3.134"></script>
 </body>
 </html>

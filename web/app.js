@@ -1666,6 +1666,7 @@ $$("#tabs button").forEach((b) => b.addEventListener("click", () => {
   $$("#tabs button").forEach((x) => x.classList.toggle("active", x === b));
   $$(".tab").forEach((t) => t.classList.toggle("active", t.id === "tab-" + b.dataset.tab));
   const tab = b.dataset.tab;
+  document.body.classList.toggle("vx-mode", tab === "vecsel");      // the left column edits the VECSEL chip there
   if (tab === "refl" && !S.refl) withBusy(() => runRefl(), "Computing spectra…");
   if (tab === "dbr" && !S.dbr) withBusy(() => runDbr(), "Designing the DBR…");
   if (tab === "layers") renderLayerTable();
@@ -1704,6 +1705,7 @@ document.addEventListener("click", (e) => {
   if (act === "new-blank") setDesign({ name: "New design", design_wavelength: 980, top: newLayer({ name: "Air", material: "Air", thickness: 0, thickness_unit: "nm", layer_type: "other" }),
     substrate: newLayer({ name: "GaAs substrate", thickness: 0, thickness_unit: "nm", layer_type: "n-type" }), stack: [newLayer({ thickness: 0.5 })], notes: "" });
   else if (act.startsWith("tpl-")) loadTemplate(act.slice(4));
+  else if (act.startsWith("vxtpl-")) { document.querySelector('#tabs button[data-tab="vecsel"]').click(); vxStart(act.slice(6)); }
   else if (act === "open") $("#file-input").click();
   else if (act === "save") download(`${slug()}.vcsel.json`, JSON.stringify(stripIds(S.design), null, 1), "application/json");
   else if (act === "save-vrt") {
@@ -1767,8 +1769,10 @@ $$("[data-export]").forEach((b) => b.addEventListener("click", () => {
   const w = el.clientWidth, h = el.clientHeight;
   Plotly.downloadImage(el, { format: fmtx, width: w, height: h, scale: fmtx === "png" ? 4 : 1, filename: `${slug()}_${b.dataset.export.replace("plot-", "")}` });
 }));
-$("#btn-run").addEventListener("click", busy(() => { runAnalysis(true); renderStack(); }));
-document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); withBusy(() => runAnalysis(true)); } });
+// on the VECSEL tab, Analyze solves the VECSEL; everywhere else the VCSEL
+const vxTabOn = () => document.body.classList.contains("vx-mode") && typeof vxRun === "function";
+$("#btn-run").addEventListener("click", busy(() => { if (vxTabOn()) { vxRun(); return; } runAnalysis(true); renderStack(); }));
+document.addEventListener("keydown", (e) => { if ((e.ctrlKey || e.metaKey) && e.key === "Enter") { e.preventDefault(); withBusy(() => { if (vxTabOn()) vxRun(); else runAnalysis(true); }); } });
 $("#btn-tune").addEventListener("click", busy(() => {
   try {
     const r = call("tune_cavity", designJSON(), S.design.design_wavelength);

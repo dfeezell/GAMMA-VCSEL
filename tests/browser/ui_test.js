@@ -526,6 +526,17 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
       gz: VX.res && VX.res.chip.gamma_z_design, w: VX.res && VX.res.spot_chip_um.tangential, plots: ["plot-vx-refl", "plot-vx-gth", "plot-vx-field", "plot-vx-beam", "plot-vx-gdd"].filter((id) => document.getElementById(id).data).length }));
     ok(!r.e && Math.abs(r.l - 980) < 2 && r.g > 600 && r.g < 760 && Math.abs(r.gz - 2) < 0.05 && Math.abs(2 * r.w - 112) < 6 && r.plots === 5, "vecsel", `Kuznetsov 1999 template: ${JSON.stringify(r)}`);
     await checkArea(p, "vecsel (Kuznetsov 1999)", "#tab-vecsel", "vx_kuz");
+    // the left column edits the chip on this tab; VCSEL-only toolbar controls hide; Analyze solves the VECSEL
+    const vis = (sel) => { const e = document.querySelector(sel); return !!e && e.offsetParent !== null; };
+    r = await p.evaluate((f) => { const v = new Function("sel", "return (" + f + ")(sel)"); return { stack: v("#stack-panel") || v(".stack-panel"), side: v("#vx-side"), props: v("#vx-side-props"), tune: v("#btn-tune"), lam: v("#design-lambda"), name: document.getElementById("vx-chip-name").textContent, foot: document.getElementById("vx-foot").textContent }; }, vis.toString());
+    ok(!r.stack && r.side && r.props && !r.tune && !r.lam && /Kuznetsov/.test(r.name) && /layers/.test(r.foot), "vecsel", `left column shows the chip: ${JSON.stringify(r)}`);
+    await p.evaluate(() => { window.__vxOld = VX.res; window.__g = S.analysis.results.threshold_gain; });
+    await p.click("#btn-run"); await idle(p, 600); await solved();
+    ok(await p.evaluate(() => VX.res && VX.res !== window.__vxOld && S.analysis.results.threshold_gain === window.__g), "vecsel", "Analyze on the VECSEL tab did not re-solve the VECSEL (or changed the VCSEL)");
+    await tab(p, "field");
+    r = await p.evaluate((f) => { const v = new Function("sel", "return (" + f + ")(sel)"); return { stack: v(".stack-panel"), side: v("#vx-side"), tune: v("#btn-tune") }; }, vis.toString());
+    ok(r.stack && !r.side && r.tune, "vecsel", `leaving the VECSEL tab restores the VCSEL stack: ${JSON.stringify(r)}`);
+    await tab(p, "vecsel"); await idle(p, 300);
     for (const lay of ["v_end", "v_fold", "membrane", "linear"]) {
       await p.selectOption("#vx-layout", lay); await idle(p, 600); await solved();
       const q = await p.evaluate(() => ({ e: VX.err, st: VX.res && VX.res.cavity.stable, lay: VX.res && VX.res.layout, shown: (VX.res.warnings || []).every((w) => document.getElementById("vx-out").textContent.includes(w.slice(0, 40))) }));
@@ -567,7 +578,9 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
     await p.click("#btn-undo"); await idle(p, 600);
     ok(await p.evaluate(() => !!vxV() && document.getElementById("vx-body").style.display !== "none"), "vecsel", "undo did not restore the removed VECSEL");
     // Kahle 2016 MECSEL template; then the coherent heat-spreader option (diamond fringes), off again by undo
-    await p.selectOption("#vx-tpl", "kahle2016"); await idle(p, 600); await solved();
+    await tab(p, "field");
+    await p.evaluate(() => document.querySelector('[data-act="vxtpl-kahle2016"]').click()); await idle(p, 600); await solved();   // File ▸ Templates opens the VECSEL tab
+    ok(await p.evaluate(() => document.body.classList.contains("vx-mode") && document.querySelector('#tabs button[data-tab="vecsel"]').classList.contains("active")), "vecsel", "a VECSEL template from the File menu did not open the VECSEL tab");
     r = await p.evaluate(() => ({ e: VX.err, lay: VX.res && VX.res.layout, res: VX.res && VX.res.chip.res_nm, w: VX.res && VX.res.spot_chip_um.tangential, coh: document.getElementById("vx-coh").checked, n: VX.res && VX.res.threshold.lam_nm.length }));
     ok(!r.e && r.lay === "membrane" && Math.abs(r.res - 665) < 3 && Math.abs(2 * r.w - 76) < 2 && !r.coh, "vecsel", `Kahle 2016 template: ${JSON.stringify(r)}`);
     await checkArea(p, "vecsel (Kahle 2016)", "#tab-vecsel", "vx_kahle");
