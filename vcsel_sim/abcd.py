@@ -246,29 +246,32 @@ def two_mirror_closed_form(L_mm, R1_mm, R2_mm, lam_nm, n=1.0):
     return {"g1": g1, "g2": g2, "stable": True, "w1_um": w1, "w2_um": w2, "gouy_rt_rad": 2 * one_way}
 
 
-def pump_overlap(w_mode_um, pump_radius_um, shape="tophat", p=0, q=0):
+def pump_overlap(w_mode_um, pump_radius_um, shape="tophat", p=0, q=0, w_y_um=None):
     """Fraction of a Hermite-Gauss mode's power inside the pump spot.
 
     ``tophat``: uniform disk of radius a.  ``gaussian``: weight exp(-2 r^2 / a^2)
     normalized to 1 on axis (a = 1/e^2 intensity radius of the pump).  For TEM00
     the closed forms are 1 - exp(-2 a^2 / w^2) and a^2 / (a^2 + w^2).
-    Higher orders are integrated numerically on a grid.
+    Higher orders, and elliptical modes (``w_y_um`` = radius in the other plane),
+    are integrated numerically on a grid.
     """
     w, a = float(w_mode_um), float(pump_radius_um)
-    if w <= 0 or a <= 0:
+    wy = w if w_y_um is None or not np.isfinite(w_y_um) else float(w_y_um)
+    if w <= 0 or a <= 0 or wy <= 0:
         return 0.0
-    if p == 0 and q == 0:
+    if p == 0 and q == 0 and abs(wy - w) <= 1e-12 * w:
         if shape == "tophat":
             return 1.0 - math.exp(-2.0 * a * a / (w * w))
         return a * a / (a * a + w * w)
     from numpy.polynomial.hermite import hermval
     n = 401
-    lim = 4.0 * max(w, a)
+    lim = (2.5 + 0.5 * math.sqrt(max(p, q) + 1)) * max(w, wy, a / 1.8)
     x = np.linspace(-lim, lim, n)
     X, Y = np.meshgrid(x, x)
     cx = np.zeros(p + 1); cx[p] = 1.0
     cy = np.zeros(q + 1); cy[q] = 1.0
-    u = (hermval(math.sqrt(2) * X / w, cx) * hermval(math.sqrt(2) * Y / w, cy)) ** 2 * np.exp(-2 * (X * X + Y * Y) / (w * w))
+    u = ((hermval(math.sqrt(2) * X / w, cx) * hermval(math.sqrt(2) * Y / wy, cy)) ** 2
+         * np.exp(-2 * (X * X / (w * w) + Y * Y / (wy * wy))))
     r2 = X * X + Y * Y
     wt = (r2 <= a * a).astype(float) if shape == "tophat" else np.exp(-2 * r2 / (a * a))
     return float((u * wt).sum() / u.sum())

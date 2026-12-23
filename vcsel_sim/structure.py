@@ -372,6 +372,9 @@ class Structure:
     # optional Phase 2 lateral aperture model: {"enabled": bool, "diameter_um": float, ...} (see aperture.py);
     # the layers that differ inside / outside the aperture carry Layer.aperture
     aperture: dict = field(default_factory=dict)
+    # optional external-cavity (VECSEL) design: its own chip stack and cavity, used only by vecsel.py and the
+    # VECSEL tab; carried through unchanged so saving or retargeting the main design keeps it
+    vecsel: dict = field(default_factory=dict)
 
     # ---- expansion ----------------------------------------------------
     def flatten(self) -> List[FlatLayer]:
@@ -417,7 +420,8 @@ class Structure:
                 "stack": [i.to_dict() for i in self.stack], "notes": self.notes,
                 **({"active_region": self.active_region} if self.active_region else {}),
                 **({"roughness": self.roughness} if self.roughness else {}),
-                **({"aperture": self.aperture} if self.aperture else {})}
+                **({"aperture": self.aperture} if self.aperture else {}),
+                **({"vecsel": self.vecsel} if self.vecsel else {})}
 
     @staticmethod
     def from_dict(d):
@@ -427,7 +431,8 @@ class Structure:
                          stack=[item_from_dict(i) for i in d.get("stack", [])], notes=d.get("notes", ""),
                          active_region=dict(d.get("active_region") or {}),
                          roughness=dict(d.get("roughness") or {}),
-                         aperture=dict(d.get("aperture") or {}))
+                         aperture=dict(d.get("aperture") or {}),
+                         vecsel=dict(d.get("vecsel") or {}))
 
     def copy(self):
         return copy.deepcopy(self)
