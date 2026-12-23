@@ -4,7 +4,7 @@
  */
 "use strict";
 
-const PY_FILES = ["__init__.py", "_tables.py", "materials.py", "structure.py", "tmm.py", "laser.py", "cavity.py", "fca.py", "gain.py", "retarget.py", "measured.py", "bessel.py", "aperture.py", "eme.py",
+const PY_FILES = ["__init__.py", "_tables.py", "materials.py", "structure.py", "tmm.py", "laser.py", "cavity.py", "fca.py", "gain.py", "retarget.py", "measured.py", "bessel.py", "aperture.py", "eme.py", "abcd.py", "vecsel.py",
   "vrt.py", "vrt_write.py", "export.py", "templates.py", "api.py"];
 
 const LAYER_TYPES = [["undoped", "undoped"], ["n-type", "n-type"], ["p-type", "p-type"], ["active", "active (gain)"],
@@ -162,7 +162,7 @@ async function boot() {
     S.api = S.py.pyimport("vcsel_sim.api");
     S.materials = call("material_catalog").materials;
     S.materials.forEach((m) => (S.matByKey[m.key] = m));
-    initMaterialsTab(); initDbrTab(); initDbrExtras(); initStackViews(); initSweepTab(); if (typeof initActiveTab === "function") initActiveTab(); if (typeof initMeasured === "function") initMeasured(); if (typeof initApertureTab === "function") initApertureTab();
+    initMaterialsTab(); initDbrTab(); initDbrExtras(); initStackViews(); initSweepTab(); if (typeof initActiveTab === "function") initActiveTab(); if (typeof initMeasured === "function") initMeasured(); if (typeof initApertureTab === "function") initApertureTab(); if (typeof initVecselTab === "function") initVecselTab();
     ["#plot-field", "#plot-refl", "#plot-sweep", "#plot-mat", "#plot-dbr", "#plot-dbr-pairs", "#plot-ar-gain", "#plot-ar-li", "#plot-ar-spec", "#plot-ap-radial", "#plot-ap-map", "#plot-ap-3d", "#plot-ap-cut", "#plot-ap-vsd"].forEach((sel) => addPlotBar($(sel)));
     let start = "gaas_980";
     try { const saved = localStorage.getItem("vcsel-design"); if (saved) { setDesign(JSON.parse(saved), false); start = null; } } catch (e) { /* ignore */ }
@@ -308,6 +308,7 @@ function changed(rerun = true) {
   S.dirty = true; S.refl = null; snapshot();          // spectra of the old design must not be exported or shown
   if (typeof AP !== "undefined") AP.res = null;       // aperture results belong to the old design too
   if (typeof msDesignChanged === "function") msDesignChanged();
+  if (typeof vxDesignChanged === "function") vxDesignChanged();    // the VECSEL tab re-solves only if its own data changed
   try { S.nodeInfo = call("node_info", designJSON()); } catch (e) { S.nodeInfo = null; toast(e.message, true); }
   renderStack();
   // an edit committed by leaving a box (its change event fires during blur) cannot replace that box right away

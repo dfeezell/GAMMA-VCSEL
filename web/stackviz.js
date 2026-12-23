@@ -137,8 +137,12 @@ function dropWhere(el, ev) {
 }
 function clearDropMarks(root) { $$(".drop-before,.drop-after,.drop-into", root).forEach((e) => e.classList.remove("drop-before", "drop-after", "drop-into")); }
 
-/* Wire a diagram container. handlers: {onSelect(path), editable} */
+/* Wire a diagram container. handlers: {onSelect(path), editable}; a diagram of another stack than the design's
+ * (the VECSEL chip) also passes getAt(path), changed() and drop(src, targetKey, where) for that stack.
+ * A drag is accepted only by the diagram it started in. */
 function bindDiagram(root, handlers) {
+  const at = handlers.getAt || getAt, edited = handlers.changed || changed, drop = handlers.drop || dgDrop;
+  const mine = () => DG.drag && (!DG.drag.root || DG.drag.root === root);
   root.addEventListener("click", (e) => {
     if (e.target.matches("input")) return;
     const el = e.target.closest("[data-path]"); if (!el || !handlers.onSelect) return;
@@ -148,30 +152,30 @@ function bindDiagram(root, handlers) {
   if (!handlers.editable) return;
   root.addEventListener("change", (e) => {
     if (!e.target.dataset.rep) return;
-    const g = getAt(parsePath(e.target.dataset.rep));
+    const g = at(parsePath(e.target.dataset.rep));
     e.target.dataset.good = String(g.repeats);
     const v = readNum(e.target, { min: 0, max: 2000, int: true, label: "Repeats" });
     if (v === g.repeats) return;
-    g.repeats = v; changed();
+    g.repeats = v; edited();
   });
   root.addEventListener("dragstart", (e) => {
     const el = e.target.closest("[draggable][data-path]"); if (!el) return;
-    DG.drag = { kind: "move", key: el.dataset.path }; e.dataTransfer.effectAllowed = "move";
+    DG.drag = { kind: "move", key: el.dataset.path, root }; e.dataTransfer.effectAllowed = "move";
     e.dataTransfer.setData("text/plain", el.dataset.path); el.classList.add("dragging");
   });
   root.addEventListener("dragend", (e) => { $$(".dragging", root).forEach((x) => x.classList.remove("dragging")); clearDropMarks(root); DG.drag = null; });
   root.addEventListener("dragover", (e) => {
-    if (!DG.drag) return;
+    if (!mine()) return;
     const el = e.target.closest("[data-drop]"); if (!el) return;
     e.preventDefault(); e.dataTransfer.dropEffect = DG.drag.kind === "move" ? "move" : "copy";
     clearDropMarks(root); el.classList.add("drop-" + dropWhere(el, e));
   });
   root.addEventListener("dragleave", (e) => { if (!root.contains(e.relatedTarget)) clearDropMarks(root); });
   root.addEventListener("drop", (e) => {
-    if (!DG.drag) return;
+    if (!mine()) return;
     const el = e.target.closest("[data-drop]"); if (!el) return;
     e.preventDefault(); const where = dropWhere(el, e); clearDropMarks(root);
-    const src = DG.drag; DG.drag = null; dgDrop(src, el.dataset.path, where);
+    const src = DG.drag; DG.drag = null; drop(src, el.dataset.path, where);
   });
 }
 
@@ -247,7 +251,7 @@ function initStackViews() {
   bindDiagram(host, { editable: true, onSelect: (p) => { S.sel = p; renderStack(); renderProps(); } });
   host.addEventListener("dragstart", (e) => {
     const chip = e.target.closest(".chip[data-tpl]"); if (!chip) return;
-    DG.drag = { kind: "tpl", tpl: chip.dataset.tpl }; e.dataTransfer.effectAllowed = "copy"; e.dataTransfer.setData("text/plain", chip.dataset.tpl);
+    DG.drag = { kind: "tpl", tpl: chip.dataset.tpl, root: host }; e.dataTransfer.effectAllowed = "copy"; e.dataTransfer.setData("text/plain", chip.dataset.tpl);
   });
   host.addEventListener("click", (e) => {               // strip click selects
     const r = e.target.closest(".dg-strip rect[data-path]"); if (!r) return;

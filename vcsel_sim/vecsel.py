@@ -357,6 +357,9 @@ def analyze(design, options=None):
             l_eff = (np.log(Rp) - np.log(Rm)) / (2 * dg)            # cm, double pass
             passes_chip = 2
         gam_z = l_eff / (passes_chip * d_w * 1e-7) if d_w > 0 else np.full_like(lam, np.nan)
+    if transmissive and np.nanmax(T0) < 0.05:
+        warnings.append(f"The chip transmits at most {100 * np.nanmax(T0):.2g} % unpumped: the membrane layout needs a chip "
+                        "without a Bragg mirror and with a transparent back side (air or a heat spreader).")
     gdd = None if transmissive else chip_phase_gdd(st, lam, fl)
     i0 = int(np.argmin(abs(lam - lam0)))
     k_res = int(np.nanargmax(gam_z)) if np.any(np.isfinite(gam_z)) else i0

@@ -182,3 +182,12 @@ def test_kuznetsov_rpg_confinement_and_threshold():
     ln = math.log(R1 * 0.98 * 0.99)
     g_eq7 = -ln / (2 * 2.0 * 14 * 8e-7)
     assert th["g_eff_cm"][i] == pytest.approx(g_eq7, rel=0.03)
+
+
+def test_membrane_layout_warns_for_a_mirror_chip():
+    # a Bragg-mirror chip on gold does not transmit: the membrane layout must say so instead of a silent "no threshold"
+    d = _kuz()
+    d["vecsel"].update(layout="membrane", cavity={"L1_mm": 5, "L2_mm": 30, "m1": {"R_pct": 99.9}, "m2": {"R_mm": 50, "R_pct": 98}})
+    r = vecsel.analyze(d)
+    assert r["cavity"]["stable"]
+    assert any("membrane layout needs a chip" in w for w in r["warnings"])

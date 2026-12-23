@@ -161,7 +161,7 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
   let tpls = await p.evaluate(() => [...document.querySelectorAll('[data-act^="tpl-"]')].map((e) => ({ act: e.dataset.act, name: e.textContent.trim() })));
   ok(tpls.length >= 10, "templates", `only ${tpls.length} templates in the menu`);
   if (QUICK) tpls = tpls.filter((t) => /gaas_980|gan_418/.test(t.act));
-  const TABS = ["field", "refl", "dbr", "sweep", "results", "active", "aperture", "layers", "materials", "notes", "about"].filter((t) => !ONLY || ONLY.includes(t));
+  const TABS = ["field", "refl", "dbr", "sweep", "results", "active", "aperture", "vecsel", "layers", "materials", "notes", "about"].filter((t) => !ONLY || ONLY.includes(t));
 
   /* 1. every template, every tab */
   console.log(`1. ${tpls.length} templates × ${TABS.length} tabs`);
@@ -512,6 +512,62 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
     await checkArea(p, "aperture (off again)", "#tab-aperture", "ap_off2");
   }
 
+  // VECSEL (Stage D): published template, every cavity layout, drag-and-drop chip editing, undo, save;
+  // the VCSEL results on the other tabs must not change
+  {
+    await loadTemplate(p, "tpl-gaas_980");
+    const g980 = await p.evaluate(() => S.analysis.results.threshold_gain);
+    await tab(p, "vecsel");
+    ok(await p.evaluate(() => !vxV() && /No VECSEL/.test(document.getElementById("vx-out").textContent)), "vecsel", "a VCSEL template should open with no VECSEL and say so");
+    await checkArea(p, "vecsel (empty)", "#tab-vecsel", "vx_empty");
+    const solved = async () => { await p.waitForFunction(() => VX.res || VX.err, null, { timeout: 120000 }); await idle(p, 300); };
+    await p.selectOption("#vx-tpl", "kuz1999"); await idle(p, 600); await solved();
+    let r = await p.evaluate(() => ({ e: VX.err, l: VX.res && VX.res.threshold.lasing_nm, g: VX.res && VX.res.threshold.g_eff_th_cm,
+      gz: VX.res && VX.res.chip.gamma_z_design, w: VX.res && VX.res.spot_chip_um.tangential, plots: ["plot-vx-refl", "plot-vx-gth", "plot-vx-field", "plot-vx-beam", "plot-vx-gdd"].filter((id) => document.getElementById(id).data).length }));
+    ok(!r.e && Math.abs(r.l - 980) < 2 && r.g > 600 && r.g < 760 && Math.abs(r.gz - 2) < 0.05 && Math.abs(2 * r.w - 112) < 6 && r.plots === 5, "vecsel", `Kuznetsov 1999 template: ${JSON.stringify(r)}`);
+    await checkArea(p, "vecsel (Kuznetsov 1999)", "#tab-vecsel", "vx_kuz");
+    for (const lay of ["v_end", "v_fold", "membrane", "linear"]) {
+      await p.selectOption("#vx-layout", lay); await idle(p, 600); await solved();
+      const q = await p.evaluate(() => ({ e: VX.err, st: VX.res && VX.res.cavity.stable, lay: VX.res && VX.res.layout, shown: (VX.res.warnings || []).every((w) => document.getElementById("vx-out").textContent.includes(w.slice(0, 40))) }));
+      ok(!q.e && q.st && q.lay === lay && q.shown, `vecsel (${lay})`, JSON.stringify(q));
+      const e = await errToast(p); ok(!e, `vecsel (${lay})`, e); if (e) await clearToast(p);
+      await checkArea(p, `vecsel (${lay})`, "#tab-vecsel", `vx_${lay}`);
+    }
+    // drag a heat spreader onto the chip's cavity side, then move a layer by dragging; undo both
+    const before = await p.evaluate(() => JSON.stringify(stripIds(vxChip().stack)));
+    await p.dragAndDrop('#vx-stack .chip[data-tpl="spreader"]', '#vx-stack .dg-bnd[data-path="top"]'); await idle(p, 600); await solved();
+    let d = await p.evaluate(() => ({ n0: vxChip().stack[0].name, m: vxChip().stack[0].material, sel: VX.sel.join(","), e: VX.err, g: VX.res && VX.res.threshold.g_eff_th_cm }));
+    ok(d.m === "Diamond" && d.sel === "stack,0" && !d.e && d.g > 0, "vecsel", `drag a heat spreader in: ${JSON.stringify(d)}`);
+    await p.dragAndDrop('#vx-stack .dg-layer[data-path="stack,0"]', '#vx-stack .dg-bnd[data-path="sub"]'); await idle(p, 600);
+    d = await p.evaluate(() => { const st = vxChip().stack; return { last: st[st.length - 1].material, first: st[0].material }; });
+    ok(d.last === "Diamond" && d.first !== "Diamond", "vecsel", `drag a layer to the back: ${JSON.stringify(d)}`);
+    await p.click("#btn-undo"); await idle(p, 300); await p.click("#btn-undo"); await idle(p, 600);
+    ok(await p.evaluate((b) => JSON.stringify(stripIds(vxChip().stack)) === b, before), "vecsel", "undo did not restore the chip after two drags");
+    // edit a layer in the property form (QW thickness 8 → 9 nm changes Γz), and the main stack is untouched
+    const main0 = await p.evaluate(() => JSON.stringify(stripIds(S.design.stack)));
+    await p.evaluate(() => vxSelect(["stack", 3, 0])); await idle(p, 200);
+    await p.fill('#vx-props input[data-f="thickness"]', "9"); await p.press('#vx-props input[data-f="thickness"]', "Enter"); await idle(p, 600); await solved();
+    d = await p.evaluate(() => ({ t: vxChip().stack[3].children[0].thickness, w: VX.res && VX.res.chip.well_nm }));
+    ok(d.t === 9 && Math.abs(d.w - 14 * 9) < 1e-6, "vecsel", `property form edit: ${JSON.stringify(d)}`);
+    ok(await p.evaluate((m) => JSON.stringify(stripIds(S.design.stack)) === m, main0), "vecsel", "a chip edit changed the main stack");
+    // a drag from the main stack's palette must not land in the chip
+    await p.click('[data-view="diagram"]').catch(() => {});
+    const n1 = await p.evaluate(() => vxChip().stack.length);
+    await p.evaluate(() => { const c = document.querySelector('#stack-diagram .chip[data-tpl="layer"]'); const dt = new DataTransfer(); c.dispatchEvent(new DragEvent("dragstart", { bubbles: true, dataTransfer: dt })); const t = document.querySelector('#vx-stack .dg-bnd[data-path="sub"]'); t.dispatchEvent(new DragEvent("drop", { bubbles: true, dataTransfer: dt, clientY: t.getBoundingClientRect().top + 2 })); c.dispatchEvent(new DragEvent("dragend", { bubbles: true, dataTransfer: dt })); });
+    await idle(p, 300);
+    ok(await p.evaluate((n) => vxChip().stack.length === n, n1), "vecsel", "a block dragged from the main stack's palette was dropped into the chip");
+    const [dl] = await Promise.all([p.waitForEvent("download", { timeout: 15000 }).catch(() => null), p.click("#vx-csv")]);
+    ok(dl, "vecsel", "CSV export did not download");
+    ok(Math.abs((await p.evaluate(() => S.analysis.results.threshold_gain)) - g980) < 1e-9 * g980, "vecsel", "the VECSEL tab changed the VCSEL g_th");
+    const saved = await p.evaluate(() => JSON.parse(designJSON()));
+    ok(saved.vecsel && saved.vecsel.layout === "linear" && saved.vecsel.chip.stack.length === n1 && !/"_id"/.test(JSON.stringify(saved.vecsel)), "vecsel", "VECSEL not saved with the design");
+    await p.click("#vx-clear"); await idle(p, 300);
+    ok(await p.evaluate(() => !S.design.vecsel && document.getElementById("vx-body").style.display === "none"), "vecsel", "Remove the VECSEL did not remove it");
+    await p.click("#btn-undo"); await idle(p, 600);
+    ok(await p.evaluate(() => !!vxV() && document.getElementById("vx-body").style.display !== "none"), "vecsel", "undo did not restore the removed VECSEL");
+    await tab(p, "field");
+  }
+
   // Measured reflectance: load a "measurement" made from the design with every thickness × 1.02 (in %, µm),
   // fit the scale, apply it (undoable); then the longitudinal mode list on the Results tab
   {
@@ -594,6 +650,7 @@ async function tab(p, name) { await p.click(`[data-tab="${name}"]`); await idle(
       L.aperture = { kind: "tj_etched" }; S.design.aperture = { enabled: true, diameter_um: 6 }; apFromDesign(); changed();
     });
     await idle(p, 300);
+    if (TABS.includes("vecsel")) { await tab(p, "vecsel"); await p.selectOption("#vx-tpl", "kuz1999"); await idle(p, 800); await p.waitForFunction(() => VX.res || VX.err, null, { timeout: 120000 }); await idle(p, 300); }
     for (const tb of TABS) {
       await tab(p, tb);
       for (const [z, w, h] of zooms) {

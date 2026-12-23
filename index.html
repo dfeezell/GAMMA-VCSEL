@@ -10,7 +10,7 @@
 <meta name="description" content="Browser-based 1D transfer-matrix VCSEL design tool: layer stacks, threshold gain, standing-wave field, mirror reflectance.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="web/app.css?v=3.131">
+<link rel="stylesheet" href="web/app.css?v=3.132">
 <script src="https://cdn.jsdelivr.net/npm/plotly.js-dist-min@2.35.2/plotly.min.js"></script>
 <script src="https://cdn.jsdelivr.net/pyodide/v0.26.4/full/pyodide.js"></script>
 </head>
@@ -138,6 +138,7 @@
       <button data-tab="results">Results</button>
       <button data-tab="active" title="Optional: gain curve of the wells → threshold carrier density, current density and current, and first-order modulation speed">Gain &amp; Current</button>
       <button data-tab="aperture" title="Optional (Phase 2): lateral aperture (oxide, buried tunnel junction, air gap, dielectric): core and cladding resonances, effective-index step, guiding or anti-guiding, and the lateral LP modes">Aperture</button>
+      <button data-tab="vecsel" title="Optional (Stage D): vertical-external-cavity surface-emitting laser. A chip (gain region, Bragg mirror or membrane, heat spreaders) built here, in a cavity of one or two external mirrors: chip reflectance and confinement, Gaussian-beam mode sizes, stability, threshold gain. Separate from the VCSEL results.">VECSEL</button>
       <button data-tab="layers">Layer Table</button>
       <button data-tab="materials">Materials</button>
       <button data-tab="notes" title="What the design is based on: sources, published values and the choices made (saved with the design)">Design Notes</button>
@@ -366,6 +367,52 @@
       </div>
     </div>
 
+    <div class="tab" id="tab-vecsel">
+      <div class="plot-opts">
+        <b>VECSEL</b>
+        <label title="Replaces this design's VECSEL (if any) with a published one; the VCSEL stack on the left is not changed">Start from <select id="vx-tpl"></select></label>
+        <button class="btn sm" id="vx-copy" title="Make the chip a copy of the main stack (then remove its top mirror). Later edits of either stack don't change the other.">Use the main stack as the chip</button>
+        <button class="btn sm" id="vx-clear" title="Delete the VECSEL part of this design (undo restores it)">Remove the VECSEL</button>
+        <span class="hint">Saved in the same design file. Nothing on this tab changes the VCSEL results on the other tabs.</span>
+      </div>
+      <div id="vx-body">
+        <div class="plot-opts">
+          <label>Layout <select id="vx-layout"></select></label>
+          <label title="Design wavelength of the chip (sets the thicknesses given in waves and the center of the search window)"><span>λ<sub>design</sub></span> <input type="number" id="vx-lam" step="any" min="0" style="width:64px"> nm</label>
+          <label title="Half-width of the wavelength window searched for the lowest threshold">window ± <input type="number" id="vx-win" step="any" min="0" style="width:52px"> nm</label>
+          <label title="Single-pass intracavity loss (e.g. a birefringent filter, an etalon or scattering), applied twice per round trip">Loss per pass <input type="number" id="vx-loss" step="any" min="0" style="width:52px"> %</label>
+        </div>
+        <div class="plot-opts">
+          <label><span id="vx-L1-lab">Chip → mirror</span> <input type="number" id="vx-L1" step="any" min="0" style="width:64px"> mm</label>
+          <label class="vx-two"><span id="vx-L2-lab">Fold → end</span> <input type="number" id="vx-L2" step="any" min="0" style="width:64px"> mm</label>
+          <label class="vx-ang" title="Angle of incidence on the fold (half the angle between the two arms); the fold focuses with R cos θ in the tangential plane and R / cos θ in the sagittal plane">Fold angle <input type="number" id="vx-ang" step="any" min="0" style="width:52px"> °</label>
+          <label title="Radius of curvature (blank = flat) and reflectance"><span><span id="vx-m1-lab">Output coupler</span> R<sub>c</sub></span> <input type="number" id="vx-m1R" step="any" style="width:60px" placeholder="flat"> mm, R <input type="number" id="vx-m1p" step="any" min="0" max="100" style="width:60px"> %</label>
+          <label class="vx-two" title="Radius of curvature (blank = flat) and reflectance"><span><span id="vx-m2-lab">End mirror</span> R<sub>c</sub></span> <input type="number" id="vx-m2R" step="any" style="width:60px" placeholder="flat"> mm, R <input type="number" id="vx-m2p" step="any" min="0" max="100" style="width:60px"> %</label>
+        </div>
+        <div class="plot-opts">
+          <label title="Lateral shape of the pumped (gain) region on the chip">Pump spot <select id="vx-pshape"><option value="tophat">top-hat</option><option value="gaussian">Gaussian</option></select></label>
+          <label title="Radius of the pumped region (top-hat edge, or 1/e² radius of a Gaussian)">radius <input type="number" id="vx-prad" step="any" min="0" style="width:60px"> µm</label>
+          <label title="Absorption of the unpumped wells outside the pump spot. 0 = transparent; a positive value adds this loss to the part of a mode outside the spot.">Unpumped wells α <input type="number" id="vx-palpha" step="any" min="0" style="width:60px" placeholder="0"> <span>cm<sup>−1</sup></span></label>
+          <span class="hint">Threshold is given as the material gain the wells need; the pump power follows in a later version.</span>
+        </div>
+        <div class="vx-main">
+          <div class="vx-left">
+            <div class="vx-head"><b>Chip</b> <span class="hint">top = cavity side; drag blocks in, drag layers to move them; click one to edit it below</span></div>
+            <div id="vx-stack" class="vx-stack"></div>
+            <div id="vx-props" class="vx-props"></div>
+          </div>
+          <div class="vx-right"><div id="vx-cav"></div><div id="vx-out"></div></div>
+        </div>
+        <div class="ar-plots">
+          <div class="ar-p"><div id="plot-vx-refl" class="plot short"></div></div>
+          <div class="ar-p"><div id="plot-vx-gth" class="plot short"></div></div>
+          <div class="ar-p"><div id="plot-vx-field" class="plot short"></div></div>
+          <div class="ar-p"><div id="plot-vx-beam" class="plot short"></div></div>
+          <div class="ar-p"><div id="plot-vx-gdd" class="plot short"></div></div>
+        </div>
+      </div>
+    </div>
+
     <div class="tab" id="tab-layers">
       <div class="plot-opts"><span id="layers-note"></span><span class="spacer"></span><button class="btn sm" data-act="csv-structure">CSV</button></div>
       <div id="layer-table" class="table-wrap"></div>
@@ -418,14 +465,15 @@
 </dialog>
 <div id="toast" class="toast"></div>
 
-<script src="web/about.js?v=3.131"></script>
-<script src="web/stackviz.js?v=3.131"></script>
-<script src="web/app.js?v=3.131"></script>
-<script src="web/editor.js?v=3.131"></script>
-<script src="web/sweep.js?v=3.131"></script>
-<script src="web/active.js?v=3.131"></script>
-<script src="web/retarget.js?v=3.131"></script>
-<script src="web/measured.js?v=3.131"></script>
-<script src="web/aperture.js?v=3.131"></script>
+<script src="web/about.js?v=3.132"></script>
+<script src="web/stackviz.js?v=3.132"></script>
+<script src="web/app.js?v=3.132"></script>
+<script src="web/editor.js?v=3.132"></script>
+<script src="web/sweep.js?v=3.132"></script>
+<script src="web/active.js?v=3.132"></script>
+<script src="web/retarget.js?v=3.132"></script>
+<script src="web/measured.js?v=3.132"></script>
+<script src="web/aperture.js?v=3.132"></script>
+<script src="web/vecsel.js?v=3.132"></script>
 </body>
 </html>

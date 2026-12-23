@@ -402,7 +402,7 @@ def diamond(lam, x=0.0, y=0.0):
 
 
 def sic_4h(lam, x=0.0, y=0.0):
-    """4H-SiC ordinary index, S. Wang et al., Opt. Express 21, 32035 (2013) (as tabulated by refractiveindex.info):
+    """4H-SiC ordinary index, S. Wang et al., Laser Photonics Rev. 7, 831 (2013) (as tabulated by refractiveindex.info):
     n^2 = 1 + 0.20075 l^2/(l^2 + 12.07224) + 5.54861 l^2/(l^2 - 0.02641) + 35.65066 l^2/(l^2 - 1268.24708)."""
     l2 = _um(lam) ** 2
     return np.sqrt(1 + 0.20075 * l2 / (l2 + 12.07224) + 5.54861 * l2 / (l2 - 0.02641)
@@ -584,7 +584,7 @@ register("Diamond", diamond, "Diamond (heat spreader)", "Heat spreaders",
                "thick: the VECSEL tab treats layers thicker than 20 um incoherently.",
          valid_nm=(230, 5000), default_type="other")
 register("SiC_4H", sic_4h, "4H-SiC (heat spreader)", "Heat spreaders",
-         reference="S. Wang et al., Opt. Express 21, 32035 (2013), ordinary ray.",
+         reference="S. Wang et al., Laser Photonics Rev. 7, 831 (2013), ordinary ray.",
          notes="4H-SiC heat spreader for VECSEL and MECSEL chips. At normal incidence on a c-plane wafer light sees "
                "the ordinary index.", valid_nm=(400, 2400), default_type="other")
 register("SiO2", sio2, "SiO2", "Dielectrics", reference="I. H. Malitson, J. Opt. Soc. Am. 55, 1205 (1965).",
