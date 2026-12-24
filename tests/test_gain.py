@@ -115,7 +115,7 @@ def test_detuning_raises_threshold_current_through_peak_gain():
 def test_N_route_without_abc_reports_density_only():
     """The g(N) route with A = B = C = 0 cannot give a current: N_th is reported, no I_th, and it says why."""
     from vcsel_sim import gain
-    cv = gain.curve({"key": "ingan_25A_farrell"})
+    cv = gain.curve({"key": "ingan_25A_ryu"})
     th = gain.threshold(1200.0, 5, 3.0, cv, eta_i=0.8, diameter_um=10, route="N", abc=(0.0, 0.0, 0.0))
     assert th["N_th"] > 0 and th.get("needs_abc")
     assert "I_th_mA" not in th and "J_th" not in th
@@ -149,7 +149,7 @@ def test_well_confinement_rolloff_matches_resolve_at_fixed_cavity():
     import json
     from vcsel_sim import api
     d0 = json.loads((pathlib.Path(__file__).resolve().parent.parent / "examples" / "gan_418nm_4lambda_meijo2024.vcsel.json").read_text())
-    d0["active_region"] = {"enabled": True, "curve": {"key": "ingan_25A_farrell"}, "diameter_um": 10}
+    d0["active_region"] = {"enabled": True, "curve": {"key": "ingan_80A_farrell"}, "diameter_um": 10}
     am = json.loads(api.run_analysis(json.dumps(d0)))["results"]["active_model"]
     W, WL = am["wells"], am["wells_linear"]
     assert W["rolloff"] and not WL["rolloff"]
@@ -166,3 +166,37 @@ def test_well_confinement_rolloff_matches_resolve_at_fixed_cavity():
         g = json.loads(api.run_analysis(json.dumps(d)))["results"]["confinement"]
         assert G[n] == pytest.approx(g, rel=0.05)
     assert GL[7] > 1.25 * G[7]
+
+
+def test_farrell_2011_m_plane_threshold():
+    """Farrell et al., Appl. Phys. Lett. 99, 171115 (2011): three 8 nm In0.10Ga0.90N wells, eta_i = 0.66,
+    threshold material gain 277 cm^-1 -> about 2.64 kA/cm^2 at the contact (1200 um lasers measured ~2.65).
+    The paper's fit (Jtr 600, Js 21 100 A/cm^2 for all three wells) is stored per well."""
+    from vcsel_sim import gain
+    cv = gain.curve({"key": "ingan_80A_farrell"})
+    assert cv["J"] == (200, 7033, 5400) and cv["N"] is None and cv["well_nm"] == 8.0
+    th = gain.threshold(277.0, 3, 8.0, cv, eta_i=0.66)
+    assert th["J_th_terminal"] == pytest.approx(2640, rel=0.01)
+    assert th["J_tr"] == pytest.approx(600)
+    assert not th["warnings"]
+
+
+def test_superseded_farrell_entry_still_opens_and_warns():
+    """The old Coldren-table key stays so saved designs open, but it warns that it is superseded."""
+    from vcsel_sim import gain
+    cv = gain.curve({"key": "ingan_25A_farrell"})
+    th = gain.threshold(277.0, 3, 2.5, cv, eta_i=0.66)
+    assert any(w.startswith("Superseded") for w in th["warnings"])
+    new = gain.threshold(277.0, 3, 8.0, gain.curve({"key": "ingan_80A_farrell"}), eta_i=0.66)
+    assert th["J_th"] / new["J_th"] > 3.5                       # about 4 times too high
+    assert any(c["key"] == "ingan_25A_farrell" and c["superseded"] for c in gain.catalog())
+
+
+def test_ryu_2008_c_plane_transparency_reaches_the_wells():
+    """Ryu et al., Appl. Phys. Lett. 93, 011105 (2008): Jtr = 300 A/cm^2 at the contact with eta_i = 0.89,
+    so 267 A/cm^2 reaches the well; with eta_i = 0.89 the contact value is 300 again."""
+    from vcsel_sim import gain
+    cv = gain.curve({"key": "ingan_25A_ryu"})
+    assert cv["J"][0] == 267
+    th = gain.threshold(0.0, 1, 2.5, cv, eta_i=0.89)
+    assert th["J_th_terminal"] == pytest.approx(300, rel=1e-3)

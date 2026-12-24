@@ -85,18 +85,37 @@ LIBRARY = {
         J=(44, 0, 1040), J_kind="measured fit (two-parameter)",
         ref=REF_COLDREN + "; data from J. W. Raring, PhD dissertation, UC Santa Barbara (2006)",
         note="No carrier-density fit, so no differential gain or modulation estimate."),
+    "ingan_80A_farrell": dict(
+        label="In0.10Ga0.90N 80 Å QW, m-plane (≈412 nm, GaN)", system="GaN", well_nm=8.0, wavelength_nm=412,
+        N=None, N2=None,
+        J=(200, 7033, 5400), J_kind="measured on ridge lasers (three-parameter), per well",
+        ref="R. M. Farrell, D. A. Haeger, P. S. Hsu, K. Fujito, D. F. Feezell, S. P. DenBaars, "
+            "J. S. Speck and S. Nakamura, Appl. Phys. Lett. 99, 171115 (2011), Eq. (2) and Fig. 2(b)",
+        note="Nonpolar m-plane wells: do not use for c-plane InGaN wells, whose polarization fields give much less "
+             "gain per unit current. Measured on AlGaN-cladding-free ridge lasers with three 8 nm In0.10Ga0.90N wells "
+             "lasing at 410–415 nm. The paper's fit, Jtr = 600 A/cm², Js = 21 100 A/cm², g0 = 5400 cm⁻¹, is for the "
+             "current reaching all three wells together (J = ηi I/A, ηi = 0.66); both current densities are divided "
+             "by three here because this library stores J per well. No carrier-density fit, so no differential gain "
+             "or modulation estimate."),
     "ingan_25A_farrell": dict(
-        label="In0.15Ga0.85N 25 Å QW, m-plane (≈400–450 nm)", system="GaN", well_nm=2.5, wavelength_nm=405,
+        label="In0.15Ga0.85N 25 Å QW, m-plane (superseded, use the 80 Å entry)", system="GaN", well_nm=2.5, wavelength_nm=405,
         N=None, N2=(8.0, 2400),
         J=(900, 31000, 5403), J_kind="measured on ridge lasers (three-parameter)",
         ref=REF_COLDREN + "; current fit from R. M. Farrell, D. F. Feezell et al., m-plane InGaN/GaN laser diodes",
-        note="Current fit measured on ridge lasers; carrier-density fit two-parameter only."),
+        superseded=("Superseded: this entry (copied from Coldren Table 4.5) does not match the original paper "
+                    "(Farrell et al., Appl. Phys. Lett. 99, 171115, 2011): the device had three 80 Å In0.10Ga0.90N "
+                    "wells, and the paper's current fit covers all three wells together. Used per well, it makes the "
+                    "threshold of the paper's own laser about 4 times too high. Use 'In0.10Ga0.90N 80 Å QW, m-plane' "
+                    "(ingan_80A_farrell) instead. Kept only so saved designs still open."),
+        note="Superseded by ingan_80A_farrell; see the warning. Carrier-density fit two-parameter only."),
     "ingan_25A_ryu": dict(
         label="In0.15Ga0.85N 25 Å QW, c-plane (≈445 nm)", system="GaN", well_nm=2.5, wavelength_nm=445,
         N=None, N2=(8.0, 2400),
-        J=(300, 0, 1200), J_kind="measured on ridge lasers (two-parameter)",
-        ref=REF_COLDREN + "; current fit from H. Y. Ryu et al., Appl. Phys. Lett. 93 (2008)",
-        note="Current fit measured on ridge lasers; carrier-density fit two-parameter only."),
+        J=(267, 0, 1200), J_kind="measured on ridge lasers (two-parameter)",
+        ref=REF_COLDREN + "; current fit from H. Y. Ryu et al., Appl. Phys. Lett. 93, 011105 (2008)",
+        note="Single In0.15Ga0.85N well, 445 nm. The paper's Jtr = 300 A/cm² is the current density at the contact "
+             "(I/A) with ηi = 0.89; this library uses the current reaching the wells, so Jtr = 0.89 × 300 = 267 A/cm². "
+             "Carrier-density fit two-parameter only."),
 }
 
 
@@ -104,7 +123,7 @@ def catalog():
     out = []
     for k, e in LIBRARY.items():
         out.append({"key": k, **{kk: e.get(kk) for kk in ("label", "system", "well_nm", "wavelength_nm", "ref", "note",
-                                                       "J_kind", "J_alt_kind")},
+                                                       "J_kind", "J_alt_kind", "superseded")},
                     "tm": bool(e.get("tm")), "N": e.get("N") or e.get("N2"), "J": e.get("J"), "J_alt": e.get("J_alt"),
                     "N_three": bool(e.get("N"))})
     return out
@@ -134,7 +153,8 @@ def curve(spec):
     alt = spec.get("current") == "J_alt" and e.get("J_alt")
     return {"label": e["label"], "N": _fit(e.get("N") or e.get("N2")), "J": _fit(e["J_alt"] if alt else e["J"]),
             "well_nm": e["well_nm"], "ref": e["ref"], "tm": bool(e.get("tm")),
-            "J_kind": e["J_alt_kind"] if alt else e["J_kind"], "N_three": bool(e.get("N"))}
+            "J_kind": e["J_alt_kind"] if alt else e["J_kind"], "N_three": bool(e.get("N")),
+            "superseded": e.get("superseded")}
 
 
 def x_of_g(fit, g):
@@ -159,6 +179,8 @@ def threshold(g_th, n_wells, well_nm, cv, eta_i=0.8, diameter_um=None, area_um2=
         raise ValueError("The injection efficiency η_i must be between 0 and 1.")
     out = {"label": cv["label"], "ref": cv["ref"], "route": route, "eta_i": eta_i, "n_wells": int(n_wells),
            "well_nm": well_nm, "g_th": g_th, "warnings": []}
+    if cv.get("superseded"):
+        out["warnings"].append(cv["superseded"])
     if cv.get("tm"):
         out["warnings"].append("This curve is TM gain, which a VCSEL's normal-incidence mode cannot use.")
     if cv.get("well_nm") and well_nm and abs(well_nm - cv["well_nm"]) > 0.1 * cv["well_nm"]:
